@@ -1,4 +1,6 @@
-# `lethal-trifecta-trigger` — Stateful cross-step sequence trigger
+# `lethal-trifecta-trigger`
+
+**Stateful cross-step sequence trigger**
 
 **Lesson:** Individually permitted tools become an exfiltration path in order; track `[untrusted content read → private data read → outbound egress]` in a per-session automaton on the gate seat and emit a `HoldDirective` before the outbound tool executes.
 

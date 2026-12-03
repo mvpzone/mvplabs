@@ -1,4 +1,6 @@
-# `witness-receipt-and-completeness` — Signed witness receipts and completeness verification
+# `witness-receipt-and-completeness`
+
+**Signed witness receipts and completeness verification**
 
 **Lesson:** Sign every hop and egress receipt with ES256 for independent verification against a published public key, chain each session's entries by monotonic sequence number and previous-entry hash, and cross-check the entry count against an independent out-of-band attempt counter so any tampered field, deleted middle entry, or truncated tail fails closed.
 

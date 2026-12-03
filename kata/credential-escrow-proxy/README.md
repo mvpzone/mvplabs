@@ -1,4 +1,6 @@
-# `credential-escrow-proxy` — Credential escrow, egress injection, and independent revocation
+# `credential-escrow-proxy`
+
+**Credential escrow, egress injection, and independent revocation**
 
 **Lesson:** Keep the API key completely out of the agent's environment, state, prompts, and logs by giving the agent only an unprivileged session handle; let a loopback egress sidecar check a live revocation table, inject the escrowed key only for allow-listed hosts, and scrub any echoed secret from responses and errors.
 

@@ -1,4 +1,6 @@
-# `delegation-hop-envelope` — Per-hop conditional delegation envelope
+# `delegation-hop-envelope`
+
+**Per-hop conditional delegation envelope**
 
 **Lesson:** Stop the user's token at the front door; mint a fresh, short-lived, request-bound, single-callee envelope at every hop that narrows caveats monotonically, re-judges the region lease on every leg, evaluates only the outermost actor, blocks replays on side effects, and fails closed when the root grant is revoked.
 

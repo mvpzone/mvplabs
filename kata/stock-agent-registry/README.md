@@ -1,4 +1,6 @@
-# `stock-agent-registry` — Registry-driven discovery and tool-level UAP egress policy
+# `stock-agent-registry`
+
+**Registry-driven discovery and tool-level UAP egress policy**
 
 > [!IMPORTANT]
 > **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview. The cloud tier needs:

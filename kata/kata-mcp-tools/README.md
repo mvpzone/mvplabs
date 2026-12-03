@@ -1,4 +1,6 @@
-# `kata-mcp-tools` — the shared MCP server for the platform katas
+# `kata-mcp-tools`
+
+**The shared MCP server for the platform katas**
 
 Not a kata: a **prerequisite**. One small, synthetic MCP server that katas needing a real MCP destination point at,
 so each kata brings its own agent and policy but not its own copy of a tool server.

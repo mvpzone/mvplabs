@@ -1,4 +1,6 @@
-# `stock-agent-gateway-egress` — Out-of-process egress mediation via Cloud Run Agent Gateway
+# `stock-agent-gateway-egress`
+
+**Out-of-process egress mediation via Cloud Run Agent Gateway**
 
 > [!IMPORTANT]
 > **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview. The cloud tier needs:

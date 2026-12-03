@@ -1,4 +1,6 @@
-# `stock-agent-identity` — Agent workload identity via X.509 SPIFFE SVID and mTLS STS
+# `stock-agent-identity`
+
+**Agent workload identity via X.509 SPIFFE SVID and mTLS STS**
 
 **Lesson (one line):** *Give the agent its own verifiable workload identity (an X.509 SPIFFE SVID exchanged at mTLS STS for a short-lived federated token); never forward the user's bearer token and never ship a downloaded service-account key.*
 

@@ -1,4 +1,6 @@
-# `delegated-query` — Two-lock authorized data query ("read as you")
+# `delegated-query`
+
+**Two-lock authorized data query ("read as you")**
 
 **Lesson (one line):** *Never let an agent query a shared warehouse under its own broad service account with a string-filtered `user_id`; exchange a signed user OIDC JWT at STS (gated by the provider's actor attribute condition) for a short-lived federated user token, bind the asker as a query parameter, and let BigQuery row-level security on `SESSION_USER()` enforce isolation even if the SQL filter is omitted.*
 

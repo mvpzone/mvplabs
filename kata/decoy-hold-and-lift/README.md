@@ -1,4 +1,6 @@
-# `decoy-hold-and-lift` — Recall lifecycle: decoy trip, read-only hold, asymmetric lift, and closed loop
+# `decoy-hold-and-lift`
+
+**Recall lifecycle: decoy trip, read-only hold, asymmetric lift, and closed loop**
 
 **Lesson:** Evaluate digest-pinned decoy and runaway rules outside the tool, correlate observe-mode trips into one reopening Session watch thread, freeze held sessions read-only without wiping history or revoking identity, require an independent reviewer with fresher evidence to lift, and route investigation holds through gate adjudication.
 

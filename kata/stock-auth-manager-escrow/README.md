@@ -1,4 +1,6 @@
-# `stock-auth-manager-escrow` — Transparent managed escrow for a Maps API key
+# `stock-auth-manager-escrow`
+
+**Transparent managed escrow for a Maps API key**
 
 **Lesson (one line):** *Keep the Maps API key in Agent Identity Auth Manager (`kata-sam-key`), never in code, env, `.env`, session state, prompts, or logs; the tool `places_lookup(query)` stays byte-identical while ONE `custody` setting (`local` → `auth_manager`) switches it to transparent per-call resolution under the agent's own identity (`kata-sam`) with a 1 h rotation cache, fail-closed `""` on any error, `X-Goog-Api-Key`-only outbound headers, and loud refusal of non-escrowable credential kinds.*
 
