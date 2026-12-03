@@ -155,6 +155,46 @@ export KATA_CA_POOL=<your-ca-pool>          # CA Service pool for SWP TLS inspec
 
 EgressRouting and IAM Unified Access Policy bindings can take up to ~5 minutes to propagate; `smoke.sh` verifies both Agent Registry entries first, then retries the allowed weather turn for up to 6 minutes while asserting that `delete_profile` and the unregistered look-alike server stay refused on **every** attempt. Always run `./teardown.sh` even if `smoke.sh` fails.
 
+## How the gateway enforces: three parts that only work together
+
+Agent Gateway enforcement is three pieces. This kata **creates the rule** (part 2) and the route that sends its agent through
+the gateway; the gateway and its authorization wiring (parts 1 and 3) are the prerequisite you bring.
+
+| Part | In this kata | What it does | Check it |
+|---|---|---|---|
+| **1 · Agent Gateway** | yours (`$KATA_AGW`, self-managed, backed by Secure Web Proxy `$KATA_SWP`) | The enforcement point. The Cloud Run ambient sidecar tunnels every outbound connection from the agent to it (route: EgressRouting `kata-sar-route`, created by `setup.sh`). | `gcloud network-services agent-gateways list --location=$REGION` |
+| **2 · IAM Unified Access Policy (UAP)** | `kata-sar-allow`, created and bound to the project by `setup.sh` | **Who** may egress, and **where**: the rule below. | `gcloud iam access-policies describe kata-sar-allow --location=global` |
+| **3 · Authorization (AUTHZ)** | yours, part of the gateway | An **authorization policy** tells the gateway which policy engine decides each request; an **authorization extension** connects that engine (IAP, which evaluates the UAP). With `failOpen: false`, a request is refused when IAP cannot answer: the gateway fails closed. | `gcloud network-security authz-policies list --location=$REGION` · `gcloud service-extensions authz-extensions list --location=$REGION` |
+
+**The rule** (`kata-sar-allow`):
+
+| Part | Value | What it means |
+|---|---|---|
+| `principals` | `principal://<trust-domain>/resources/run/projects/<number>/locations/<region>/services/kata-stock-agent-registry` | **Who**: this kata's agent, by its own agent identity (never a service account, never a user) |
+| `permissions` | `iap.googleapis.com/resources.egressViaIAP` | **What**: send traffic out through the gateway |
+| `conditions` | the v1 expression below | **Where**: one registered MCP server: `tools/list` and the tools its tool spec marks read-only |
+
+Anything the rule does not allow is refused at the gateway with HTTP 403, before it leaves.
+
+### The rule, step by step (v0 → v1)
+
+| Version | Condition | Effect |
+|---|---|---|
+| v0 | `destination.is_registered == true` | any registered destination, any tool: the usual starting point |
+| v1 (this kata) | `destination.agent_registry.mcp_server.name in ['<registry id>', 'projects/<p>/locations/<r>/mcpServers/<registry id>'] && (destination.agent_registry.mcp_server.method == 'tools/list' \|\| destination.agent_registry.mcp_server.tool.annotations.read_only_hint == true)` | one server; listing its tools, and only the tools its registered tool spec marks read-only. Names no tool: the registry decides. |
+
+**Name the server by its bare registry id.** The gateway compares `mcp_server.name` to the bare id (`agentregistry-…`), not
+only to the documented full resource name, so the rule lists both. See the id for yourself:
+
+```bash
+gcloud agent-registry mcp-servers list --location=$REGION \
+  --format="table(name.basename():label=REGISTRY_ID, displayName, interfaces[0].url:label=URL, tools[].name.list():label=TOOLS)"
+```
+
+Two entries share the name `kata-mcp-tools`: the one Cloud Run auto-registered (no tools) and the one `../kata-mcp-tools/setup.sh`
+registers with `toolspec.json` (every tool). The rule must name the entry **with** tools. Console: **Agent Registry → MCP
+Servers**, Location = your region.
+
 ## Platform resources
 
 ### Prerequisite (bring your own — NOT created or deleted by this kata)
@@ -173,6 +213,27 @@ EgressRouting and IAM Unified Access Policy bindings can take up to ~5 minutes t
 | IAM binding: `roles/run.invoker` on `kata-mcp-tools` for the agent's principal | (binding) | Removed by name before service deletion |
 | Agent Registry entries — created automatically by `--functional-type=mcp-server|agent` auto-registration (no App Hub required) | — | Auto-deregistered when the services are deleted (`teardown.sh` polls and verifies absence) |
 | Exported SWP TLS inspection root cert(s) (local staging only, gitignored) | `.kata/agent-gateway-root.crt` | Directory `.kata/` deleted |
+
+## Troubleshooting
+
+These are the failures we actually hit while validating this kata.
+
+- **Every call succeeds, even the ones that should be refused.** The route reached the sidecar after the agent was deployed,
+  so traffic went straight out. `setup.sh` creates the EgressRouting **before** the deploy for this reason; if you change the
+  order, re-deploy after the route exists. `smoke.sh` first checks that the gateway is mediating at all.
+- **A rule change seems ignored.** UAP edits take about 80–120 seconds to reach the gateway (routes and bindings up to ~5
+  minutes); `smoke.sh` retries the allowed call for up to 6 minutes.
+- **Only 403 means the gateway refused.** Any other status (404, 422, 5xx) means the request reached the destination and the
+  destination answered.
+- **Why was this call allowed or refused?** Read the gateway's decision in the IAP audit log:
+  `gcloud logging read 'protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"' --freshness=15m --limit=20`
+  Each entry names the principal, the destination as the gateway resolved it, the MCP method, and whether it was granted.
+  `unsatisfied_access_levels` can appear on granted calls too; it is informational.
+- **The Console shows the agent's principal as "Unknown".** Display only; the rule still matches the agent identity.
+- **The allowed tool is refused (`mcp_tool_refused`) though the rule looks right.** The server is named by its full resource
+  name only; add the bare registry id (above). Also check the rule names the entry that lists tools, not the auto-registered one.
+- **`setup.sh` says the toolspec entry has no tools, or the server is missing.** Run `../kata-mcp-tools/setup.sh` first; Agent
+  Registry must be set up in the gateway's region (the gateway reads only its own region's registry).
 
 ## What ADK gives you vs what you add
 
