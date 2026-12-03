@@ -1,0 +1,8 @@
+.kata/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+setup.sh
+smoke.sh
+teardown.sh

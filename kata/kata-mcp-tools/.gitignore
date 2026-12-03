@@ -1,0 +1,4 @@
+env.sh
+.kata/
+__pycache__/
+.venv/

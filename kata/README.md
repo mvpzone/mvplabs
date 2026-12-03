@@ -20,3 +20,19 @@ Every agent runtime has to answer four questions: what may it do right now, whos
 | [witness-receipt-and-completeness](witness-receipt-and-completeness/) | Can you prove it? | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed. |
 | [decoy-hold-and-lift](decoy-hold-and-lift/) | Can it be taken back? | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it. |
 | [credential-escrow-proxy](credential-escrow-proxy/) | What may it hold? (credentials) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check. |
+
+## Platform katas — the managed half of the control
+
+These teach the half of a control that lives *outside* the app, on managed Google Cloud services. Each runs offline (`KATA_MODE=offline`, the tests: no cloud, no credentials) plus `local` (your laptop calling the real service) and/or `cloud`. Every resource is named `kata-*`, secrets stay in a gitignored `.kata/`, and teardown deletes by name and verifies.
+
+| Kata | Primitive | Lesson | Runs |
+|---|---|---|---|
+| [delegated-query](delegated-query/) | Read as the asker (two locks) | Exchange the user's token at STS for a federated user token, bind the asker as a parameter, and let warehouse row-level security hold even when the SQL filter is dropped. | local · cloud |
+| [stock-agent-identity](stock-agent-identity/) | Agent workload identity | The agent gets its own verifiable identity (an X.509 SPIFFE SVID exchanged at mTLS STS): never the user's bearer token, never a downloaded key. | local · cloud |
+| [stock-auth-manager-escrow](stock-auth-manager-escrow/) | Managed credential escrow | The Maps key lives in Agent Identity Auth Manager; the tool code never changes, custody is one setting, and revoking one grant cuts the agent off. | local · cloud |
+| [stock-agent-gateway-egress](stock-agent-gateway-egress/) | Out-of-process egress mediation | The Cloud Run ambient sidecar tunnels every outbound call to the Agent Gateway; allowed hosts pass, the rest are refused before they leave. | cloud (**early access**) |
+| [stock-agent-registry](stock-agent-registry/) | Registered tools, tool-level policy | MCP servers auto-register on deploy; the gateway allows the tools the registry toolspec marks read-only (e.g. `weather`), refuses `delete_profile` on the same server, and refuses unregistered look-alikes. | cloud (**early access**) |
+
+> **Early access:** the two gateway katas need **Agent Gateway for Cloud Run, a gated Limited Preview** — your project must be on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1` — and an existing Agent Gateway backed by Secure Web Proxy (the registry kata also needs Agent Registry in the same region). They bring their own agent, route and policy, not the gateway. Their offline tests run anywhere.
+
+**Shared MCP server:** [`kata-mcp-tools`](kata-mcp-tools/) is one synthetic MCP server (toys like `joke`, `weather` and `prime`; httpbin-style debugging like `trace`, `env` and `status_code`; a few writes such as `delete_profile` for policies to refuse; resources `kata://whoami` and `kata://version`) that any kata needing an MCP destination uses instead of bringing its own. Deploy it before `stock-agent-registry`. It runs on your laptop too.

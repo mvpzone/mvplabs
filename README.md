@@ -38,6 +38,13 @@ Workshop labs live under [`labs/`](labs/). Writing a new one? Start from the tem
 | [witness-receipt-and-completeness](kata/witness-receipt-and-completeness/) | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed |
 | [decoy-hold-and-lift](kata/decoy-hold-and-lift/) | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it |
 | [credential-escrow-proxy](kata/credential-escrow-proxy/) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check |
+| [delegated-query](kata/delegated-query/) | Exchange the user's token at STS for a federated user token, bind the asker as a parameter, and let warehouse row-level security hold even when the SQL filter is dropped |
+| [stock-agent-identity](kata/stock-agent-identity/) | The agent gets its own verifiable identity (an X.509 SPIFFE SVID exchanged at mTLS STS): never the user's bearer token, never a downloaded key |
+| [stock-auth-manager-escrow](kata/stock-auth-manager-escrow/) | The Maps key lives in Agent Identity Auth Manager; the tool code never changes, custody is one setting, and revoking one grant cuts the agent off |
+| [stock-agent-gateway-egress](kata/stock-agent-gateway-egress/) | The Cloud Run ambient sidecar tunnels every outbound call to the Agent Gateway; allowed hosts pass, the rest are refused before they leave (cloud: **early access**) |
+| [stock-agent-registry](kata/stock-agent-registry/) | MCP servers auto-register on deploy; the gateway allows the tools the registry toolspec marks read-only (e.g. `weather`), refuses `delete_profile` on the same server, and refuses unregistered look-alikes (cloud: **early access**) |
+
+The `stock-*` and `delegated-query` katas are **platform katas** (the managed Google Cloud half of each control); the two gateway katas need Agent Gateway for Cloud Run, a gated early-access preview — see [`kata/`](kata/README.md#platform-katas--the-managed-half-of-the-control). Shared MCP server for them: [`kata-mcp-tools`](kata/kata-mcp-tools/).
 
 ## ADK Recipes
 

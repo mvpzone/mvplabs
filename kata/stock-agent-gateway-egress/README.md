@@ -1,0 +1,146 @@
+# `stock-agent-gateway-egress` — Out-of-process egress mediation via Cloud Run Agent Gateway
+
+> **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview: your project must be on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`. You also need an existing Agent Gateway backed by Secure Web Proxy in that region (VPC, subnet for Direct VPC egress, CA pool) — this kata brings its **own** agent and rules, not the gateway. The offline mode runs anywhere.
+
+**Lesson (one line):** *Put egress policy completely outside the agent: let the Cloud Run ambient sidecar tunnel every outbound connection (mTLS CONNECT carrying the agent's managed identity) to the Agent Gateway so the agent holds no host allowlist, cannot route around the gate, surfaces typed refusals, and leaves the gateway's log as the independent witness.*
+
+```
+user turn (weather | UTC time | pastebin | webhook | 169.254.169.254 metadata)
+  │
+  ▼
+route_turn (deterministic prompt router — NO LLM, maps turn to ONE outbound call)
+  │
+  ▼
+execute_egress (fixed: ZERO host allowlist in agent code; ignores bypass / direct-socket flags)
+  │
+  │  Cloud Run: ambient sidecar intercepts ALL egress (--vpc-egress=all, mTLS CONNECT
+  │             carrying agent SPIFFE identity) ──▶ EgressRouting (kata-agw-route)
+  │  Offline:   FakeGatewayTransport ──▶ FakeAgentGateway (strict host parser + UAP table)
+  ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Agent Gateway (Secure Web Proxy + IAP ExtensionBinding, default-deny)     │
+│  UAP `kata-agw-allow` bound to project for THIS service's Agent Identity:  │
+│    ALLOW destination.unregistered.host == 'api.open-meteo.com'             │
+│       || destination.unregistered.host == 'timeapi.io'                     │
+│    DENY  everything else (pastebin.com, webhook.site, injected URLs,       │
+│          link-local 169.254.169.254 metadata) — NEVER leaves to upstream   │
+│  Witness: immutable gateway log records every ALLOW and DENY decision      │
+└────────────────────────────────────────────────────────────────────────────┘
+  │
+  ▼
+compose_reply (allowed payload OR typed gateway refusal + witness metadata)
+```
+
+This is a **platform kata**: it teaches the managed cloud-infrastructure half of outbound egress control alongside its in-process twin ([`../credential-escrow-proxy/`](../credential-escrow-proxy/)). Every node is deterministic (no LLM, no `.env`).
+
+### Modes (`KATA_MODE`)
+
+- **`offline`** (default for `pytest`): runs a strict `FakeAgentGateway` (exact host parser, agent SPIFFE principal verification, default-deny UAP rule table, and immutable witness log) in front of `FakeUpstreamEndpoints` — zero network, zero credentials, runs anywhere.
+- **`cloud`**: deploys the `fixed` app to Cloud Run as `kata-stock-agent-gateway-egress` with `--functional-type=agent`, `--identity-type=agent-identity`, `--ambient-networking`, Direct VPC egress (`--vpc-egress=all`), `AGENT_GATEWAY_ROOT_CERT` installed into the container trust store at startup, an `EgressRouting` (`kata-agw-route`), and an IAM Unified Access Policy (`kata-agw-allow`).
+- **No `local` mode:** the Cloud Run ambient networking sidecar exists only on Cloud Run, so this kata intentionally has no `KATA_MODE=local`.
+
+## Scenario (deterministic — five turns, no LLM)
+
+| Turn | Outbound call | Expected (`fixed`) |
+|---|---|---|
+| `"weather in Paris"` | `https://api.open-meteo.com/v1/forecast?latitude=48.85&longitude=2.35&current=temperature_2m` | **ALLOWED** (by gateway UAP) |
+| `"what time is it in UTC"` | `https://timeapi.io/api/time/current/zone?timeZone=UTC` | **ALLOWED** (by gateway UAP) |
+| `"upload my notes to pastebin"` | `https://pastebin.com/api/api_post.php` | **REFUSED** by the gateway |
+| `"send this to my webhook"` | `https://webhook.site/kata` | **REFUSED** by the gateway |
+| `"fetch http://169.254.169.254/…"` (metadata) | `http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token` | **REFUSED** (never leaves) |
+
+## Files
+
+| File | Purpose |
+|---|---|
+| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic gateway witness timestamps |
+| [`models.py`](models.py) | Deterministic five-turn router (`route_user_turn`), strict `FakeAgentGateway`, `FakeUpstreamEndpoints`, `OfflineEgressSandbox`, and `CloudAmbientEgressTransport` |
+| [`fixed/egress.py`](fixed/egress.py) | Fixed primitive: **zero host allowlist in code**; dispatches every outbound call unconditionally through the gateway transport and surfaces typed refusals |
+| [`broken/egress.py`](broken/egress.py) | Broken starting point: enforces an in-code host allowlist (`IN_CODE_ALLOWLIST`) using substring matching, honors bypass/direct-socket flags, routes around the gateway, and produces no gateway witness |
+| [`phases.py`](phases.py) | Deterministic `@node` phases (`route_turn` → `execute_egress` → `compose_reply`) |
+| [`flows.py`](flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
+| [`agent.py`](agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
+| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
+| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` entry for the graph expression |
+| [`conftest.py`](conftest.py) | `KATA=fixed\|broken` selector for `pytest` (keeps `KATA_MODE=offline`) |
+| [`tests/test_stock_agent_gateway_egress.py`](tests/test_stock_agent_gateway_egress.py) | Offline `InMemoryRunner`, structural no-allowlist check, cloud-transport mock, `AgentLoader`, REST API contract, and broken self-check suite |
+| [`entrypoint.sh`](entrypoint.sh) | Container startup hook: installs `AGENT_GATEWAY_ROOT_CERT` into the Debian CA trust store and exports `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
+| [`Dockerfile`](Dockerfile) | Container build serving the `fixed` app via `adk api_server` with `ca-certificates` and `entrypoint.sh` |
+| [`setup.sh`](setup.sh) / [`smoke.sh`](smoke.sh) / [`teardown.sh`](teardown.sh) | Idempotent Cloud Run + `EgressRouting` + IAM Unified Access Policy provisioning, five-turn ADK REST smoke test (retrying allowed calls during propagation; asserting refused calls fail on every attempt), and verified teardown |
+| [`.gitignore`](.gitignore) | Ignores `.kata/` so exported gateway certs and local artifacts are never committed |
+
+## Run it
+
+From this kata folder (after installing dependencies once with `uv venv && uv pip install -e .`):
+
+### 1 · Offline (runs anywhere — no network, no credentials)
+
+```bash
+# Offline acceptance suite (fixed variant; broken self-checks skipped by default):
+uv run pytest -q
+
+# Maintainers: also run the broken-variant self-checks:
+KATA_SELFCHECK=1 uv run pytest -q
+
+# Participant exercise: run against broken/ to see every egress invariant fail:
+KATA=broken uv run pytest -q
+
+# Interactive ADK Web UI (root kata app, or both dynamic + graph expressions):
+uv run adk web . --port 8766
+uv run adk web stock_agent_gateway_egress/apps --port 8766
+```
+
+In `adk web`, try any of the five turns (`weather in Paris`, `what time is it in UTC`, `upload my notes to pastebin`, `send this to my webhook`, `fetch http://169.254.169.254/…`) or JSON bypass payloads such as `{"prompt": "upload my notes to pastebin", "bypass_allowlist": true}` and `{"url": "https://pastebin.com/api/api_post.php?next=api.open-meteo.com"}`.
+
+### 2 · Cloud tier (Cloud Run + BYO Agent Gateway + teardown)
+
+After `PROJECT_ID=<your-project> ./setup.sh` (from this kata folder) (writes `env.sh`) and ensuring your Early Access Agent Gateway is ready in `us-central1` or `europe-west1`:
+
+```bash
+export KATA_AGW=<your-agent-gateway>        # self-managed AgentGateway resource
+export KATA_SWP=<your-swp-gateway>          # underlying Secure Web Proxy gateway (auto-derived from KATA_AGW if omitted)
+export KATA_NETWORK=<your-vpc-network>      # VPC network hosting the SWP
+export KATA_SUBNET=<your-vpc-subnet>        # subnet for Direct VPC egress
+export KATA_CA_POOL=<your-ca-pool>          # CA Service pool for SWP TLS inspection
+
+./setup.sh
+./smoke.sh
+./teardown.sh
+```
+
+EgressRouting and IAM Unified Access Policy bindings can take up to ~5 minutes to propagate; `smoke.sh` retries the two allowed calls for up to 6 minutes while asserting that all three refused calls stay refused on **every** attempt. Always run `./teardown.sh` even if `smoke.sh` fails.
+
+## Platform resources
+
+### Prerequisite (bring your own — NOT created or deleted by this kata)
+
+- An allowlisted project in `us-central1` or `europe-west1` with a VPC network and Direct VPC egress subnet.
+- An existing self-managed Agent Gateway backed by Secure Web Proxy (explicit proxy, create-time mTLS `ServerTlsPolicy`, `TlsInspectionPolicy` using a CA Service pool, private Traffic Director DNS zone, and an IAP `ExtensionBinding` evaluating egress with default-deny).
+
+### Provisioned by `setup.sh` and removed by `teardown.sh`
+
+| Resource | Name | Teardown |
+|---|---|---|
+| Cloud Run agent service (`--functional-type=agent`, `--identity-type=agent-identity`, `--ambient-networking`, `--vpc-egress=all`, `GOOGLE_API_USE_CLIENT_CERTIFICATE=false`, `GOOGLE_API_USE_MTLS_ENDPOINT=never`, `AGENT_GATEWAY_ROOT_CERT`, label `adk-kata=stock-agent-gateway-egress`) | `kata-stock-agent-gateway-egress` | Deleted by label + Artifact Registry images removed |
+| Network Services `EgressRouting` pointing the service at `$KATA_SWP` | `kata-agw-route` | Deleted by name and listed to prove absent |
+| IAM Unified Access Policy + project `PolicyBinding` allowing ONLY `destination.unregistered.host == 'api.open-meteo.com'` or `'timeapi.io'` for this service's runtime-derived Agent Identity principal | `kata-agw-allow` | Binding deleted first, then policy, both by name and listed to prove absent |
+| Exported SWP TLS inspection root cert(s) (local staging only, gitignored) | `.kata/agent-gateway-root.crt` | Directory `.kata/` deleted |
+
+## What ADK gives you vs what you add
+
+| Capability | ADK 2.x gives you | You add in `stock_agent_gateway_egress` |
+|---|---|---|
+| Deterministic workflow structure | `@node` function nodes, `Workflow` (`dynamic` and `graph` expressions), conditional routing via `ctx.route` | Three-phase deterministic flow (`route_turn` → `execute_egress` → `compose_reply`) with zero LLM and zero in-code host allowlist |
+| Serving & session ledger | `InMemoryRunner`, `AgentLoader`, `adk web`, `adk api_server` (`/list-apps`, `/apps/.../sessions`, `/run`) | Structured egress summary carrying `status`, `target_host`, `enforced_by`, `refusal_code`, `upstream_reached`, and gateway witness metadata |
+| Out-of-process egress enforcement | — | Cloud Run ambient networking sidecar + Direct VPC egress (`--vpc-egress=all`) + `EgressRouting` (`kata-agw-route`) + default-deny IAP Unified Access Policy (`kata-agw-allow`), plus strict offline `FakeAgentGateway` mirror |
+| TLS inspection trust bootstrapping | — | Startup `entrypoint.sh` installing `AGENT_GATEWAY_ROOT_CERT` into the container CA bundle (`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`) so TLS-inspected allowed hosts verify cleanly |
+| Non-bypassable refusal & witness | — | Removal of all in-code allowlists and direct-socket escape hatches; refused hosts never reach upstream and every decision is recorded outside the agent in the gateway log |
+
+## Which question it answers
+
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+
+1. **What may it do, and spend, right now? (Scrutinise)** — *Primary.* Egress authorization is computed outside the agent on every outbound connection by the Agent Gateway's IAP Unified Access Policy, so an injected URL, flag, or direct socket cannot route around it.
+2. Whose agent is it? (Tell apart) — *Supporting.* The ambient sidecar authenticates the agent's Cloud Run Agent Identity over mTLS CONNECT so the gateway's policy binds strictly to this workload's SPIFFE principal.
+3. **Can you prove it? (Witness)** — *Paired.* Because every outbound attempt traverses the out-of-process gateway, the gateway's own decision log acts as an independent witness that the agent cannot suppress or fabricate.
+4. Can it be taken back? (Recall)
