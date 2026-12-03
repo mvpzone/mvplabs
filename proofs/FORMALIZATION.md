@@ -198,6 +198,8 @@ Additional single-dimension and multi-dimension cases checked in [`Composition/C
 | Flagged association (`abs`), all other dimensions clean | `deny` | absorbing level |
 | Critical behavior (`abs`), all other dimensions clean | `deny` | absorbing level |
 
+In this concrete calibration, a single hop never yields a bare `stepUp`: the identity scale (`idV`) has no `stepUp` level, and when short authority meets present risk (`muV`), `stepUp` appears already joined with `challenge` as `both`. A bare `stepUp` enters as an upstream hop's verdict; [`Composition/Conformance.lean`](Composition/Conformance.lean) includes a worked chain example (`jfold`, per `P11_chain_*`) where an upstream `stepUp` hop alone stays `stepUp`, the IAL2 × degraded cell alone is `challenge`, and joining the two across a chain produces `both`. The identity dimension is graded on identity assurance levels (IAL, NIST SP 800-63A); on the wire, a step-up demand is typically rendered as an authentication-strength challenge (AAL / `acr`, RFC 9470).
+
 Each row and example is checked directly by Lean's `decide` tactic. Because `Θ_admissible` proves that `Θ` satisfies all five shape rules (`Θ.Adm`), every general theorem over admissible calibrations (`P1`–`P12`, `P16`) applies to `Θ` automatically.
 
 **Checked by:** `Θ_admissible`, `lvlV_mono`, `idV_mono`, `muV_mono`, and the `decide` examples in [`Composition/Conformance.lean`](Composition/Conformance.lean).
@@ -211,7 +213,7 @@ Each row and example is checked directly by Lean's `decide` tactic. Because `Θ_
 - **Witness cadence.** A reading is owed at every multiple of `Cadence` up to horizon `MaxT`. At each due slot, the witness may emit an `IN` or `OUT` reading about the act, or skip it (representing a stopped or crashed witness).
 - **Asynchronous delivery and watermark.** In-flight readings may be delivered late, out of order, or duplicated (counted once as a set). Any reading whose event time falls below `now - Lateness` is dropped rather than counted.
 - **Failure detector.** Once `now >= slot + Timeout` with no counted reading for `slot`, the detector records a miss. Time cannot advance past an unrecorded overdue slot (no silent interval). Because the detector cannot distinguish a slow witness from a stopped one, it may mark a slot missed while its reading is still in flight (false suspicion).
-- **Judgment and revision.** Every action re-judges the verdict (`holds`, `quarantine`, `deny`): an unrecovered act `OUT` excursion past `Delta` yields `deny`; an open gap in the trail or a young act excursion yields `quarantine`; otherwise `holds`. Revisions follow the resumability rule (`quarantine` may loosen back to `holds`; `deny` never loosens) and append to `record`.
+- **Judgment and revision.** Every action re-judges the verdict (`holds`, `quarantine`, `deny`): matching [`Composition/Temporal.lean`](Composition/Temporal.lean), a counted act `OUT` excursion at slot `s` is recovered only by a counted `IN` reading `e` within the bounded recovery window `s < e <= s + Delta`. An excursion that remains unrecovered once `now >= s + Delta` yields `deny`; an open gap in the trail or a young act excursion yields `quarantine`; otherwise `holds`. Revisions follow the resumability rule (`quarantine` may loosen back to `holds`; `deny` never loosens) and append to `record`.
 
 TLC checks two main configurations:
 - [`tla/Q11Witness.cfg`](tla/Q11Witness.cfg): `MaxT = 8`, `Cadence = 2`, `Timeout = 1`, `Delta = 2`, `Lateness = 3`.
@@ -223,12 +225,13 @@ On both configurations, TLC verifies:
 
 ### Why the `reach` configurations are expected to fail
 
-[`tla/check.sh`](tla/check.sh) also runs four reachability configurations and requires TLC to exit with code `12` (invariant violated):
+[`tla/check.sh`](tla/check.sh) also runs five reachability configurations and requires TLC to exit with code `12` (invariant violated):
 
 - [`tla/Q11Witness_reach_NoFalseSuspicion.cfg`](tla/Q11Witness_reach_NoFalseSuspicion.cfg) (`NoFalseSuspicion`) — confirms a slot can be marked missed while still in flight (slow ≠ stopped).
 - [`tla/Q11Witness_reach_NoLateLoosening.cfg`](tla/Q11Witness_reach_NoLateLoosening.cfg) (`NoLateLoosening`) — confirms a `quarantine` from a recorded miss can be lifted back to `holds` when late evidence arrives before the watermark.
 - [`tla/Q11Witness_reach_NoDeny.cfg`](tla/Q11Witness_reach_NoDeny.cfg) (`NoDeny`) — confirms unrecovered act `OUT` evidence actually reaches `deny`.
 - [`tla/Q11Witness_reach_NoWitnessFail.cfg`](tla/Q11Witness_reach_NoWitnessFail.cfg) (`NoWitnessFail`) — confirms an unrecovered witness gap past `Timeout + Delta` stays in `quarantine`.
+- [`tla/Q11Witness_reach_NoExcursionRecovery.cfg`](tla/Q11Witness_reach_NoExcursionRecovery.cfg) (`NoExcursionRecovery`, with `MaxT = 2`, `Cadence = 1`, `Timeout = 1`, `Delta = 2`, `Lateness = 0` so `Delta > Cadence`) — confirms a counted act `OUT` excursion that enters `quarantine` can recover via a counted `IN` reading within `(s, s + Delta]` and return the verdict to `holds`.
 
 If any of these passed, it would mean the model could not reach that scenario and the corresponding safety invariant might hold vacuously.
 
@@ -246,40 +249,54 @@ If any of these passed, it would mean the model could not reach that scenario an
 - **Observation horizon vs. consequence.** Raising `κ` is proved bar-monotone on the *same* evidence (`P12_*`, `Q4_*`). If raising `κ` also lengthens the observation window `H`, the additional evidence can move an undecided act either way.
 - **Fail-operational acts.** When holding an act in `quarantine` is itself harmful, choosing the act's safe state is a domain and policy decision outside this proof.
 - **Finite TLA+ bounds.** The TLA+ checks hold for the configured finite values in [`tla/Q11Witness.cfg`](tla/Q11Witness.cfg) and [`tla/Q11Witness_strict.cfg`](tla/Q11Witness_strict.cfg), not for all parameter combinations.
+- **Missing-evidence modes.** Absent evidence is encoded as level `0` in the model; the missing-evidence modes (strict / warn / lenient) are implemented and tested in the kata, not modelled.
+- **No expiry, retraction, or revocation.** Evidence only accumulates in the model; expiry, retraction, and revocation over time are not modelled.
+- **Hold-lifting authority and evidence.** Who may lift a hold, and on what fresher evidence, is not modelled (`admissible` allows any loosening of a resumable verdict).
+- **Honest inspectors and single-inspector veto.** Inspectors are assumed honest: a compromised inspector or a spoofed source id is out of scope, and any one inspector can force `deny` (a veto, which is also an availability risk).
+- **Witness outage after an act excursion.** A witness outage after an act-grounded excursion still ends in `deny` (the failure stays act-grounded).
+- **Additive compounding term.** The compounding term adds levels across dimensions — a scalar, admitted only because it is joined upward and never lowers a verdict.
 
 ---
 
 ## 10. Theorem index
 
-| Theorem | File | What it states |
-|---|---|---|
-| `P1_floor`, `Calib.P1` | [`Composition/Trust.lean`](Composition/Trust.lean) | Combined decision `M` is at least as strict as every individual dimension's verdict (no compensation). |
-| `P2_compounding_upward` | [`Composition/Trust.lean`](Composition/Trust.lean) | Compounding only tightens: `M` is at least the inspector floor and at least `c`. |
-| `P3_absorbing_deny`, `Calib.P3` | [`Composition/Trust.lean`](Composition/Trust.lean) | Any dimension at its absorbing level forces `M = deny`. |
-| `P4_monotone`, `Calib.P4` | [`Composition/Trust.lean`](Composition/Trust.lean) | Weakening evidence in any dimension never loosens `M`. |
-| `P5_fold_set`, `P5_fold_perm`, `P5_fold_dup`, `P5_step_compose` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | Verdict folding depends only on the set of verdicts: order-free, duplicate-safe, and incremental (`step` = `compose`). |
-| `P5_dim_order_free` | [`Composition/Trust.lean`](Composition/Trust.lean) | Joining dimension verdicts gives the same floor in any dimension order. |
-| `P6_chain_image`, `P6_nat_image`, `P6_no_scalar_embedding` | [`Composition/Scalar.lean`](Composition/Scalar.lean) | No monotone map from a totally ordered score can reach both `stepUp` and `challenge`, and `V` cannot embed order-preservingly into `Nat`. |
-| `P7_le_iff_join`, `P7_absorb`, `P7_distrib`, `P7_distrib_dual`, `P7_stepUp_challenge_incomparable`, `P7_stepUp_join_challenge` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | `V` is a distributive lattice in which `stepUp` and `challenge` are incomparable and join to `both`. |
-| `P8_facet_dim_commute` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | Joining two sub-verdicts per item then folding equals folding each sub-verdict first and joining. |
-| `P8_facets_commute` | [`Composition/Trust.lean`](Composition/Trust.lean) | Specialization of `P8_facet_dim_commute` to the four trust dimensions. |
-| `P9_source_once`, `P9_dup_same_decision` | [`Composition/Sources.lean`](Composition/Sources.lean) | Repeating an already-delivered reading leaves `r` and the trust decision `Mr` unchanged. |
-| `P10_absent_no_compound` | [`Composition/Trust.lean`](Composition/Trust.lean) | All-absent evidence (level `0` everywhere) produces `c = allow`. |
-| `P10_absent_reading_no_compound` | [`Composition/Sources.lean`](Composition/Sources.lean) | A step-`0` (absent) reading leaves `r` unchanged. |
-| `P11_chain_floor`, `P11_chain_least` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | A chain's verdict is the least bound covering every hop in the chain. |
-| `P12_dim_bar_monotone`, `P12_bar_monotone`, `Calib.P12` | [`Composition/Trust.lean`](Composition/Trust.lean) | Raising consequence `κ` on the same evidence never lowers a dimension's bar or loosens `M`. |
-| `P16_r_set`, `P16_r_perm`, `P16_convergence`, `P16_perm`, `P16_more_readings_monotone` | [`Composition/Sources.lean`](Composition/Sources.lean) | Late, reordered, or duplicated deliveries converge to the same `r` and `Mr`; adding readings never loosens `Mr`. |
-| `Q1_facet_floor`, `Q1_joint_in_all_in` | [`Composition/Safety.lean`](Composition/Safety.lean) | Any failing facet fails the joint safe region; the joint region holds only when every facet holds. |
-| `Q2_chain`, `Q2_worst_le`, `Q2_worst_greatest`, `Q2_one_locus_fails` | [`Composition/Safety.lean`](Composition/Safety.lean) | `ES` is ordered `fails < undecided < holds`, and combining loci takes the worst (one failing locus fails the whole). |
-| `F24_empty_undecided` | [`Composition/Safety.lean`](Composition/Safety.lean) | Contradictory evidence (empty state set) evaluates to `undecided`, never `holds` or `fails`. |
-| `Q3_more_evidence_more_decided` | [`Composition/Safety.lean`](Composition/Safety.lean) | Narrowing a non-empty consistent state set preserves an already-decided `holds` or `fails`. |
-| `Q4_bar_monotone` | [`Composition/Safety.lean`](Composition/Safety.lean) | Tightening a facet's safe region as `κ` rises never yields a more favourable facet verdict on the same evidence. |
-| `Q4_delta_bar_monotone` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | Shortening recovery bound `δ` as `κ` rises never yields a more favourable `esAt` on the same stream. |
-| `Q5_judged_only_after_delta`, `Q5_young_excursion_not_fails`, `Q5_recovered_not_fails`, `Q5_unrecovered_fails`, `Q5_miss_is_nonrecovery` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | Excursions are judged only after `δ` ticks; young or recovered excursions do not fail; unrecovered ones fail; a recorded miss is not recovery. |
-| `Q6_only_evidence_settles`, `Q6_miss_not_holds` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `esAt` depends only on evidence in `[t - H, t]` and drift; a recorded miss at `t` never yields `holds`. |
-| `Q7_drift_toward_fails`, `Q7_drift_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | Drift only moves `esAt` toward `fails`, and active drift forces `fails`. |
-| `Q10_tighten_admissible`, `Q10_loosen_only_resumable`, `Q10_deny_not_resumable`, `Q10_deny_never_loosened`, `Q10_log_deny_stays`, `Q10_append_only` | [`Composition/Safety.lean`](Composition/Safety.lean) | Tightening is always admissible; only resumable verdicts may loosen; `deny` is never loosened; revisions append without rewriting. |
-| `G1_es_conservative`, `G2_act_grounds_iff`, `G3_witness_only_fails`, `G4_witness_cap_le_quarantine`, `G5_cap_never_raises`, `G6_act_untouched`, `G7_witness_cap_resumable`, `G8_all_act_eq_esAt_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | Grounds tagging preserves `ES`; witness-only failures are capped at `quarantine` (resumable, never `deny`); the cap never raises a verdict; act-grounded failures stay uncapped. |
-| `X1_trust_safety_join`, `X1_least_and_absorbing`, `X1_deny_absorbs` | [`Composition/Trust.lean`](Composition/Trust.lean) | Trust × Safety is the least verdict above both sides, and `deny` on either side yields `deny`. |
-| `I2_no_cross_dimension` | [`Composition/Trust.lean`](Composition/Trust.lean) | Each dimension's slot depends only on its own raw evidence (no cross-dimension routing). |
-| `Θ_admissible` | [`Composition/Conformance.lean`](Composition/Conformance.lean) | The concrete conformance calibration `Θ` satisfies all five admissibility shape rules (`Θ.Adm`). |
+Theorem names keep stable labels, so not every number is used.
+
+| Theorem | File | Kind | What it states |
+|---|---|---|---|
+| `P1_floor`, `Calib.P1` | [`Composition/Trust.lean`](Composition/Trust.lean) | `derived` | Combined decision `M` is at least as strict as every individual dimension's verdict (no compensation). |
+| `P3_absorbing_deny`, `Calib.P3` | [`Composition/Trust.lean`](Composition/Trust.lean) | `derived` | Any dimension at its absorbing level forces `M = deny`. |
+| `P4_monotone`, `Calib.P4` | [`Composition/Trust.lean`](Composition/Trust.lean) | `derived` | Weakening evidence in any dimension never loosens `M`. |
+| `P9_source_once`, `P9_dup_same_decision` | [`Composition/Sources.lean`](Composition/Sources.lean) | `derived` | Repeating an already-delivered reading leaves `r` and the trust decision `Mr` unchanged. |
+| `P10_absent_reading_no_compound` | [`Composition/Sources.lean`](Composition/Sources.lean) | `derived` | A step-`0` (absent) reading leaves `r` unchanged. |
+| `P12_bar_monotone`, `Calib.P12` | [`Composition/Trust.lean`](Composition/Trust.lean) | `derived` | Raising consequence `κ` on the same evidence never loosens `M`. |
+| `P16_r_set`, `P16_r_perm`, `P16_convergence`, `P16_perm`, `P16_more_readings_monotone` | [`Composition/Sources.lean`](Composition/Sources.lean) | `derived` | Late, reordered, or duplicated deliveries converge to the same `r` and `Mr`; adding readings never loosens `Mr`. |
+| `Q1_facet_floor`, `Q1_joint_in_all_in` | [`Composition/Safety.lean`](Composition/Safety.lean) | `derived` | Any failing facet fails the joint safe region; the joint region holds only when every facet holds. |
+| `Q3_more_evidence_more_decided` | [`Composition/Safety.lean`](Composition/Safety.lean) | `derived` | Narrowing a non-empty consistent state set preserves an already-decided `holds` or `fails`. |
+| `Q4_bar_monotone` | [`Composition/Safety.lean`](Composition/Safety.lean) | `derived` | Tightening a facet's safe region as `κ` rises never yields a more favourable facet verdict on the same evidence. |
+| `Q4_delta_bar_monotone` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `derived` | Shortening recovery bound `δ` as `κ` rises never yields a more favourable `esAt` on the same stream. |
+| `Q5_young_excursion_not_fails`, `Q5_recovered_not_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `derived` | Excursions younger than `δ` or recovered within `δ` do not fail. |
+| `Q6_only_evidence_settles`, `Q6_miss_not_holds` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `derived` | `esAt` depends only on evidence in `[t - H, t]` and drift; a recorded miss at `t` never yields `holds`. |
+| `Q7_drift_toward_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `derived` | Drift only moves `esAt` toward `fails`. |
+| `Q10_deny_never_loosened`, `Q10_log_deny_stays` | [`Composition/Safety.lean`](Composition/Safety.lean) | `derived` | `deny` is never loosened by an admissible revision, and a logged `deny` either stays `deny` or refuses the revision. |
+| `G7_witness_cap_resumable`, `G8_all_act_eq_esAt_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `derived` | Witness-capped verdicts at or above `quarantine` are resumable; when every observation is act-labelled, every `fails` is act-grounded. |
+| `Θ_admissible` | [`Composition/Conformance.lean`](Composition/Conformance.lean) | `derived` | The concrete conformance calibration `Θ` satisfies all five admissibility shape rules (`Θ.Adm`). |
+| `P2_compounding_upward` | [`Composition/Trust.lean`](Composition/Trust.lean) | `lattice fact` | Compounding only tightens: `M` is at least the inspector floor and at least `c`. |
+| `P5_fold_set`, `P5_fold_perm`, `P5_fold_dup`, `P5_step_compose` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | `lattice fact` | Verdict folding depends only on the set of verdicts: order-free, duplicate-safe, and incremental (`step` = `compose`). |
+| `P5_dim_order_free` | [`Composition/Trust.lean`](Composition/Trust.lean) | `lattice fact` | Joining dimension verdicts gives the same floor in any dimension order. |
+| `P6_chain_image`, `P6_nat_image`, `P6_no_scalar_embedding` | [`Composition/Scalar.lean`](Composition/Scalar.lean) | `lattice fact` | No monotone map from a totally ordered score can reach both `stepUp` and `challenge`, and `V` cannot embed order-preservingly into `Nat`. |
+| `P7_le_iff_join`, `P7_absorb`, `P7_distrib`, `P7_distrib_dual`, `P7_stepUp_challenge_incomparable`, `P7_stepUp_join_challenge` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | `lattice fact` | `V` is a distributive lattice in which `stepUp` and `challenge` are incomparable and join to `both`. |
+| `P8_facet_dim_commute` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | `lattice fact` | Joining two sub-verdicts per item then folding equals folding each sub-verdict first and joining. |
+| `P8_facets_commute` | [`Composition/Trust.lean`](Composition/Trust.lean) | `lattice fact` | Specialization of `P8_facet_dim_commute` to the four trust dimensions. |
+| `P11_chain_floor`, `P11_chain_least` | [`Composition/Verdict.lean`](Composition/Verdict.lean) | `lattice fact` | A chain's verdict is the least bound covering every hop in the chain. |
+| `Q2_chain`, `Q2_worst_le`, `Q2_worst_greatest`, `Q2_one_locus_fails` | [`Composition/Safety.lean`](Composition/Safety.lean) | `lattice fact` | `ES` is ordered `fails < undecided < holds`, and combining loci takes the worst (one failing locus fails the whole). |
+| `G4_witness_cap_le_quarantine`, `G5_cap_never_raises` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `lattice fact` | Witness-capped verdicts are at most `quarantine` (never `deny`), and the cap never raises a verdict above its input. |
+| `X1_trust_safety_join`, `X1_least_and_absorbing`, `X1_deny_absorbs` | [`Composition/Trust.lean`](Composition/Trust.lean) | `lattice fact` | Trust × Safety is the least verdict above both sides, and `deny` on either side yields `deny`. |
+| `P10_absent_no_compound` | [`Composition/Trust.lean`](Composition/Trust.lean) | `by definition` | All-absent evidence (level `0` everywhere) produces `c = allow` (projection of `Adm.a5`). |
+| `P12_dim_bar_monotone` | [`Composition/Trust.lean`](Composition/Trust.lean) | `by definition` | Raising consequence `κ` on the same evidence never lowers a dimension's bar (projection of `Adm.a4`). |
+| `F24_empty_undecided` | [`Composition/Safety.lean`](Composition/Safety.lean) | `by definition` | Contradictory evidence (empty state set) evaluates to `undecided`, never `holds` or `fails` (`rfl`). |
+| `Q5_judged_only_after_delta`, `Q5_unrecovered_fails`, `Q5_miss_is_nonrecovery` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `by definition` | `Rbar` requires `τ + δ ≤ t`, triggers `esAt = fails`, and `.missed ≠ .inn` (direct from `Rbar`, `esAt`, and `Obs`). |
+| `Q7_drift_fails` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `by definition` | Active drift forces `esAt = fails` (direct from `esAt`). |
+| `Q10_tighten_admissible`, `Q10_loosen_only_resumable`, `Q10_deny_not_resumable`, `Q10_append_only` | [`Composition/Safety.lean`](Composition/Safety.lean) | `by definition` | Tightening is admissible, loosening requires resumability, `deny` is not resumable, and `revise` prepends without rewriting (direct from `admissible`, `resumable`, and `revise`). |
+| `G1_es_conservative`, `G2_act_grounds_iff`, `G3_witness_only_fails`, `G6_act_untouched` | [`Composition/Temporal.lean`](Composition/Temporal.lean) | `by definition` | Grounds tagging leaves `ES` unchanged, tags `.act` iff `RbarAct ∨ drift`, tags witness-only failures `(fails, witness)`, and leaves act-grounded verdicts uncapped (direct from `esAtG` and `capW`). |
+| `I2_no_cross_dimension` | [`Composition/Trust.lean`](Composition/Trust.lean) | `by definition` | Each dimension's slot depends only on its own raw evidence (restatement of `Instruments.ev`'s type). |

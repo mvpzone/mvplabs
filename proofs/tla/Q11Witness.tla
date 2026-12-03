@@ -3,7 +3,7 @@
 (* Q11: no silent interval. A witness owes a reading every                 *)
 (* Cadence ticks. Delivery may be late, reordered or duplicated; the        *)
 (* witness may stop. A failure detector records a miss when a deadline     *)
-(* passes (A8); it cannot tell slow from stopped, so it may suspect         *)
+(* passes; it cannot tell slow from stopped, so it may suspect             *)
 (* falsely. Evidence is judged by event time up to a watermark.             *)
 (*                                                                         *)
 (* Cadence, Timeout, Delta, Lateness are calibration: TLC checks the       *)
@@ -14,7 +14,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS MaxT,       \* model horizon (processing time)
           Cadence,    \* a reading is owed at every multiple of Cadence
           Timeout,    \* detector: a slot is missed once now >= slot + Timeout
-          Delta,      \* recovery bound for a gap in the trail (Resilience)
+          Delta,      \* recovery bound for an act excursion (must see IN within (s, s + Delta])
           Lateness    \* allowed lateness: event time below now - Lateness is not counted
 
 ASSUME Cadence > 0 /\ Timeout > 0 /\ Delta >= 0 /\ Lateness >= 0
@@ -43,8 +43,8 @@ Watermark(n) == IF n >= Lateness THEN n - Lateness ELSE 0
 Recovered(s, d) == \E e \in d : e >= s
 OpenGaps(d, m)  == { s \in m : ~Recovered(s, d) }
 
-\* An act excursion: a counted OUT reading with no counted IN reading after it.
-OpenExcursions(d) == { s \in d \cap outs : ~\E e \in d \ outs : e > s }
+\* An act excursion: a counted OUT reading with no counted IN reading in (s, s + Delta].
+OpenExcursions(d) == { s \in d \cap outs : ~\E e \in d \ outs : s < e /\ e <= s + Delta }
 
 \* Judge reads the RECORDED misses and the counted evidence. Time enters only
 \* through a miss already recorded or an excursion already seen.
@@ -102,7 +102,7 @@ Detect(s) ==
   /\ Settle(now, delivered, missed')
   /\ UNCHANGED <<now, emitted, outs, inflight, delivered>>
 
-\* A8: time does not advance past an unrecorded deadline (no silent interval).
+\* Time does not advance past an unrecorded deadline (no silent interval).
 Tick == /\ now < MaxT
         /\ Overdue(now, delivered, missed) = {}
         /\ now' = now + 1
@@ -124,7 +124,7 @@ TypeOK == /\ now \in 0..MaxT
           /\ delivered \subseteq emitted /\ missed \subseteq Expected
           /\ verdict \in Verdicts
 
-\* A8: every owed reading past its deadline is either counted or recorded missed.
+\* Every owed reading past its deadline is either counted or recorded missed.
 NoSilentInterval ==
   \A s \in Expected : now > s + Timeout => s \in delivered \/ s \in missed
 
@@ -154,6 +154,8 @@ RevisionsAdmissible == [][ Admissible(verdict, verdict') ]_vars
 NoFalseSuspicion   == ~(\E s \in missed : s \in inflight)              \* slow != stopped
 NoLateLoosening    == ~(verdict = "holds" /\ missed # {} /\ Len(record) >= 2)  \* Q lifted by late evidence
 NoDeny             == verdict # "deny"                                  \* act evidence can fail
-NoWitnessFail      == ~(\E s \in OpenGaps(delivered, missed) : now >= s + Timeout + Delta
-                        /\ verdict = "quarantine")                       \* a gap fails to Quarantine
+NoWitnessFail       == ~(\E s \in OpenGaps(delivered, missed) : now >= s + Timeout + Delta
+                         /\ verdict = "quarantine")                       \* a gap fails to Quarantine
+NoExcursionRecovery == ~(verdict = "holds" /\ delivered \cap outs # {} /\ missed = {} /\ Len(record) >= 2)
+                       \* act excursion recovered within Delta (verdict returned to holds)
 =============================================================================

@@ -1,8 +1,8 @@
 import Composition.Trust
-/-! # P15 — conformance: ONE calibration Θ_C (the locked Q4 slice), checked by `decide`
+/-! # Conformance: one concrete calibration Θ, checked by `decide`
 
-This is a calibration CONFORMANCE check, not doctrine: concrete values appear only here. We also show
-Θ_C is admissible, so every ∀Θ theorem applies to it. -/
+This is a calibration conformance check, not a general law: concrete values appear only here. We also show
+Θ is admissible, so every ∀Θ theorem applies to it. -/
 set_option linter.unusedSimpArgs false
 
 namespace Composition
@@ -30,7 +30,7 @@ theorem muV_mono {a b : Nat} (h : a ≤ b) : muV a ≤ muV b := by
   rcases a with _ | _ | _ | _ | a <;> rcases b with _ | _ | _ | _ | b <;>
     first | (exfalso; omega) | decide | exact V.le_refl _ | (simp [lvlV, idV, muV]; try decide)
 
-/-- Θ_C satisfies the admissibility conditions A1–A5 (so the ∀Θ theorems apply to it). -/
+/-- Θ satisfies the admissibility conditions A1–A5 (so the ∀Θ theorems apply to it). -/
 theorem Θ_admissible : Θ.Adm where
   a1 := fun d κ p q h => by
     cases p <;> cases q
@@ -49,10 +49,10 @@ theorem Θ_admissible : Θ.Adm where
 def ev (a : Pos) (s b x : Nat) : Ev := fun d => match d with
   | .I => a | .S => .lvl s | .B => .lvl b | .A => .lvl x
 
-/-- `M` at consequence 0 (Θ_C ignores κ). -/
+/-- `M` at consequence 0 (Θ ignores κ). -/
 def cell (a : Pos) (s b x : Nat) : V := Θ.M 0 (ev a s b x)
 
-/-- P15: the 12 Q4 cells (rows IAL3 · IAL2 · IAL1 · Anon; columns VER · DEG · CRIT). -/
+/-- The 12 Identity × Supply Chain cells (rows IAL3 · IAL2 · IAL1 · Anon; columns VER · DEG · CRIT). -/
 example : [cell (.lvl 0) 0 0 0, cell (.lvl 0) 1 0 0, cell (.lvl 0) 2 0 0]
     = [.allow, .audit, .challenge] := by decide
 example : [cell (.lvl 1) 0 0 0, cell (.lvl 1) 1 0 0, cell (.lvl 1) 2 0 0]
@@ -61,7 +61,7 @@ example : [cell (.lvl 2) 0 0 0, cell (.lvl 2) 1 0 0, cell (.lvl 2) 2 0 0]
     = [.audit, .both, .deny] := by decide
 example : [cell .abs 0 0 0, cell .abs 1 0 0, cell .abs 2 0 0] = [.deny, .deny, .deny] := by decide
 
-/-- Consequences the slice did not show: IAL2 × past-perimeter → Deny; IAL2 × DEG × Minor anomaly → Step-Up ∨ Challenge. -/
+/-- Additional cells beyond the 12-cell table: IAL2 × past-perimeter → Deny; IAL2 × DEG × Minor anomaly → Step-Up ∨ Challenge. -/
 example : cell (.lvl 1) 3 0 0 = .deny := by decide
 example : cell (.lvl 1) 1 1 0 = .both := by decide
 
@@ -73,6 +73,13 @@ example : cell (.lvl 0) 0 2 2 = .quarantine := by decide     -- Major + non-atte
 example : cell (.lvl 2) 0 0 0 = .audit := by decide          -- Low IAL, all else clean → V_I (the floor)
 example : Θ.M 0 (fun d => if d = .A then .abs else .lvl 0) = .deny := by decide  -- Flagged → Deny
 example : Θ.M 0 (fun d => if d = .B then .abs else .lvl 0) = .deny := by decide  -- Critical behavior → Deny
+
+/-- Diamond across a chain (`P11_chain_*`): an upstream `stepUp` hop joined (`jfold`) with a
+single-hop `challenge` cell (IAL2 × degraded) yields `both`; each hop alone keeps its own verdict. -/
+example : jfold [.stepUp] = .stepUp := by decide
+example : cell (.lvl 1) 1 0 0 = .challenge := by decide
+example : jfold [cell (.lvl 1) 1 0 0] = .challenge := by decide
+example : jfold [.stepUp, cell (.lvl 1) 1 0 0] = .both := by decide
 
 end Conf
 end Composition

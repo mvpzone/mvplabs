@@ -1,8 +1,8 @@
 import Composition.Safety
-/-! # Discrete time: (R̄), missed readings (A8), drift — Q4(δ) · Q5 · Q6 · Q7
+/-! # Discrete time: (R̄), missed readings, drift — Q4(δ) · Q5 · Q6 · Q7
 
 Time is `Nat`. A reading stream is TOTAL (`Nat → Obs`): there is no silent interval — each expected
-reading arrives or its miss is recorded as `Obs.missed` (A8). A miss is evidence about the witness. -/
+reading arrives or its miss is recorded as `Obs.missed`. A miss is evidence about the witness. -/
 set_option linter.deprecated false
 
 namespace Composition
@@ -49,7 +49,7 @@ theorem Q5_unrecovered_fails {H δ t : Nat} {o : Stream} (drift : Prop) {τ : Na
   unfold esAt
   rw [if_pos (Or.inl ⟨τ, h1, h2, h3, h4⟩)]
 
-/-- Q5 / A8: a recorded miss is evidence of non-recovery (it is not an `in`) -/
+/-- Q5: a recorded miss is evidence of non-recovery (it is not an `in`). -/
 theorem Q5_miss_is_nonrecovery {o : Stream} {τ : Nat} (h : o τ = .missed) : o τ ≠ .inn := by
   rw [h]; intro e; cases e
 
@@ -163,7 +163,7 @@ theorem G2_act_grounds_iff (H δ t : Nat) (drift : Prop) (o : Stream) (g : Nat �
   · rw [if_neg h]; exact ⟨fun e => absurd e (by decide), fun hh => absurd hh h⟩
 
 /-- G3: (R̄) fires but no act-labelled excursion exists and no drift → result is `(fails, witness)`.
-Doctrine: a witness-only failure is Quarantine, never Deny. -/
+A witness-only failure is Quarantine, never Deny. -/
 theorem G3_witness_only_fails (H δ t : Nat) (drift : Prop) (o : Stream) (g : Nat → Grounds)
     (hR : Rbar H δ t o) (hna : ¬ RbarAct H δ t o g) (hnd : ¬ drift) :
     esAtG H δ t drift o g = (.fails, .witness) := by

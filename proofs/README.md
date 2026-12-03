@@ -34,7 +34,7 @@ Requires Java and `tla2tools.jar` (set `TLA2TOOLS` if the jar is not at `$HOME/.
 TLA2TOOLS=/path/to/tla2tools.jar sh tla/check.sh
 ```
 
-The script runs TLC against two main configurations (`Q11Witness.cfg` and `Q11Witness_strict.cfg`, expected to pass with exit code `0`) and four reachability configurations (`Q11Witness_reach_*.cfg`, expected to violate their negated invariants with exit code `12`, showing the tested scenarios are reachable).
+The script runs TLC against two main configurations (`Q11Witness.cfg` and `Q11Witness_strict.cfg`, expected to pass with exit code `0`) and five reachability configurations (`Q11Witness_reach_*.cfg`, expected to violate their negated invariants with exit code `12`, showing the tested scenarios are reachable).
 
 ## Files
 
