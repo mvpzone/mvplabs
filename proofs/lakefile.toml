@@ -1,0 +1,6 @@
+name = "Composition"
+version = "0.1.0"
+defaultTargets = ["Composition"]
+
+[[lean_lib]]
+name = "Composition"
