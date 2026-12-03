@@ -47,6 +47,7 @@ One ADK 2.x app each, `broken/` and `fixed/`, deterministic offline tests (no LL
 | [witness-receipt-and-completeness](kata/witness-receipt-and-completeness/) | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed |
 | [decoy-hold-and-lift](kata/decoy-hold-and-lift/) | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it |
 | [credential-escrow-proxy](kata/credential-escrow-proxy/) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check |
+| [verdict-lattice-join](kata/verdict-lattice-join/) | Combine independent inspectors, hops and safety facets by join on a partial order, never an average or a ladder; machine-checked in [`proofs/`](proofs/). |
 
 ### Platform katas: the managed half of the control
 
@@ -62,6 +63,12 @@ The same controls on managed Google Cloud services. Offline tests run anywhere; 
 
 > [!NOTE]
 > The two gateway katas need Agent Gateway for Cloud Run, a gated early-access preview: see [`kata/`](kata/README.md#platform-katas--the-managed-half-of-the-control).
+
+## Proofs
+
+[`proofs/`](proofs/) — a machine-checked model of how an agent gate composes its verdicts (Lean 4, core only, plus a TLA+ model
+of the witness over time). [`FORMALIZATION.md`](proofs/FORMALIZATION.md) explains what is proved, and what is not, in plain
+English; the [`verdict-lattice-join`](kata/verdict-lattice-join/) kata mirrors it in Python.
 
 ## ADK Recipes
 

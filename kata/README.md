@@ -6,7 +6,7 @@ code side by side.
 | Group | What you need | Katas |
 |---|---|---|
 | [Testing basics](#testing-basics--start-here) | Python only | 3 |
-| [ADK katas](#adk-katas--four-questions-for-every-agent) | Python 3.13 + `uv`; offline, no LLM, no credentials | 5 |
+| [ADK katas](#adk-katas--four-questions-for-every-agent) | Python 3.13 + `uv`; offline, no LLM, no credentials | 6 |
 | [Platform katas](#platform-katas--the-managed-half-of-the-control) | offline tests anywhere; a Google Cloud project for `local` / `cloud` | 5 + a shared MCP server |
 
 ## Testing basics — start here
@@ -59,6 +59,9 @@ Every agent runtime has to answer four questions: what may it do right now, whos
 | [witness-receipt-and-completeness](witness-receipt-and-completeness/) | Can you prove it? | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed. |
 | [decoy-hold-and-lift](decoy-hold-and-lift/) | Can it be taken back? | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it. |
 | [credential-escrow-proxy](credential-escrow-proxy/) | What may it hold? (credentials) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check. |
+| [verdict-lattice-join](verdict-lattice-join/) | What may it do? | Combine independent inspectors, hops and safety facets by join on a partial order — never an average or a ladder; the rules are machine-checked in [`../proofs/`](../proofs/). |
+
+What every kata runs on, and the managed platform around them: [`BOM.md`](BOM.md).
 
 ## Platform katas — the managed half of the control
 
