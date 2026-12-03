@@ -1,8 +1,11 @@
 """Three-facet Safety evaluation (Alignment, Resilience, Utility) and witness-only cap.
 
-A failure grounded only in the witness (a gap or conflicting readings, with no evidence
-against the act) is capped at QUARANTINE via ``meet(v, QUARANTINE)`` — never DENY, and
-never raised past ``v``.
+Act-grounded readings on a facet combine by lattice join and keep their full verdict.
+Witness-grounded readings are capped at QUARANTINE via ``meet(v, QUARANTINE)`` (never DENY,
+never raised past ``v``), and a flagged conflict or disagreeing witness readings contribute
+QUARANTINE on the witness side.
+Each facet's verdict is ``join(act_part, witness_part)``, so a conflict caps at QUARANTINE
+only when no act-grounded reading reaches DENY.
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .lattice import Verdict, join_all, meet
+from .lattice import Verdict, join, join_all, meet
 
 
 class SafetyFacet(StrEnum):
@@ -74,12 +77,15 @@ def evaluate_safety(readings: Iterable[FacetReading]) -> SafetyEvaluation:
         if not items:
             per_facet[facet] = Verdict.ALLOW
             continue
+        act_part = join_all(r.verdict for r in items if r.grounds is Grounds.ACT)
+        witness_items = [r for r in items if r.grounds is Grounds.WITNESS]
         has_explicit_conflict = any(r.conflict for r in items)
-        distinct_verdicts = {r.verdict for r in items}
-        if has_explicit_conflict or len(distinct_verdicts) > 1:
-            per_facet[facet] = cap_witness(Grounds.WITNESS, Verdict.QUARANTINE)
+        distinct_witness_verdicts = {r.verdict for r in witness_items}
+        if has_explicit_conflict or len(distinct_witness_verdicts) > 1:
+            witness_part = Verdict.QUARANTINE
         else:
-            per_facet[facet] = join_all(cap_witness(r.grounds, r.verdict) for r in items)
+            witness_part = join_all(cap_witness(Grounds.WITNESS, r.verdict) for r in witness_items)
+        per_facet[facet] = join(act_part, witness_part)
 
     final_v = join_all(per_facet.values())
 

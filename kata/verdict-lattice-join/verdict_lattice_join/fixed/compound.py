@@ -94,7 +94,7 @@ def _normalize_dimension_input(
     value: DimensionEvidence | Pos | None,
 ) -> DimensionEvidence:
     if value is None:
-        return DimensionEvidence(dim=dim, state=EvidenceState.PRESENT, pos=Pos.lvl(0))
+        return DimensionEvidence(dim=dim, state=EvidenceState.ABSENT)
     if isinstance(value, DimensionEvidence):
         if value.dim is not dim:
             raise ValueError(f"dimension mismatch: slot {dim.value} got {value.dim.value}")

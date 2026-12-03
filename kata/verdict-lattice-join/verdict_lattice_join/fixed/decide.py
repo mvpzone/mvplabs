@@ -91,11 +91,15 @@ def _parse_dimensions_map(raw_dims: Mapping[str, Any]) -> dict[Dim, DimensionEvi
     parsed: dict[Dim, DimensionEvidence] = {}
     for dim in ALL_DIMS:
         if dim.value in raw_dims:
-            parsed[dim] = _parse_dimension_entry(dim, raw_dims[dim.value])
+            raw_val = raw_dims[dim.value]
         elif dim in raw_dims:
-            parsed[dim] = _parse_dimension_entry(dim, raw_dims[dim])
+            raw_val = raw_dims[dim]
         else:
-            parsed[dim] = DimensionEvidence(dim=dim, state=EvidenceState.PRESENT, pos=Pos.lvl(0))
+            raw_val = None
+        if raw_val is None:
+            parsed[dim] = DimensionEvidence(dim=dim, state=EvidenceState.ABSENT)
+        else:
+            parsed[dim] = _parse_dimension_entry(dim, raw_val)
     return parsed
 
 

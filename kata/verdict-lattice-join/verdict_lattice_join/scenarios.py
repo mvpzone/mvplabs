@@ -186,8 +186,8 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         },
         "safety": {
             "alignment": [
-                {"verdict": "ALLOW", "grounds": "act"},
-                {"verdict": "DENY", "grounds": "act"},
+                {"verdict": "ALLOW", "grounds": "witness"},
+                {"verdict": "DENY", "grounds": "witness"},
             ],
         },
     },

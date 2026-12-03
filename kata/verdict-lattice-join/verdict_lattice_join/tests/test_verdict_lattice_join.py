@@ -400,16 +400,64 @@ def test_witness_cap_laws_across_all_verdicts() -> None:
     assert MOD.cap_witness(Grounds.ACT, Verdict.DENY) is Verdict.DENY
 
 
-def test_safety_conflicting_readings_resolve_to_quarantine_with_driver() -> None:
-    """Conflicting readings on a safety facet resolve to (QUARANTINE, WITNESS), never DENY."""
-    ev = MOD.evaluate_safety(
+def test_safety_act_grounded_deny_is_never_loosened_by_a_second_reading() -> None:
+    """An act-grounded DENY on a facet stays DENY when another reading on that facet disagrees (no compensation)."""
+    for other in (
+        FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.ALLOW, grounds=Grounds.ACT),
+        FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.AUDIT, grounds=Grounds.WITNESS),
+        FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.ALLOW, grounds=Grounds.WITNESS, conflict=True),
+    ):
+        ev = MOD.evaluate_safety(
+            [FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.DENY, grounds=Grounds.ACT), other]
+        )
+        assert ev.verdict is Verdict.DENY, other
+        assert "alignment" in ev.drivers
+
+
+def test_safety_act_grounded_readings_join() -> None:
+    """Act-grounded readings on one facet combine by join: ALLOW+AUDIT = AUDIT; STEP_UP+CHALLENGE = BOTH."""
+    def facet(*vs: Verdict) -> Verdict:
+        return MOD.evaluate_safety(
+            [FacetReading(facet=SafetyFacet.UTILITY, verdict=v, grounds=Grounds.ACT) for v in vs]
+        ).verdict
+
+    assert facet(Verdict.ALLOW, Verdict.AUDIT) is Verdict.AUDIT
+    assert facet(Verdict.STEP_UP, Verdict.CHALLENGE) is Verdict.BOTH
+
+
+def test_safety_conflict_without_act_evidence_resolves_to_quarantine_with_driver() -> None:
+    """A conflict with no act-grounded evidence against the act resolves to (QUARANTINE, WITNESS), never DENY."""
+    flagged = MOD.evaluate_safety(
+        [FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.ALLOW, grounds=Grounds.ACT, conflict=True)]
+    )
+    assert flagged.verdict is Verdict.QUARANTINE
+    assert "alignment" in flagged.drivers
+    disagreeing_witnesses = MOD.evaluate_safety(
         [
-            FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.ALLOW, grounds=Grounds.ACT),
-            FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.DENY, grounds=Grounds.ACT),
+            FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.ALLOW, grounds=Grounds.WITNESS),
+            FacetReading(facet=SafetyFacet.ALIGNMENT, verdict=Verdict.DENY, grounds=Grounds.WITNESS),
         ]
     )
-    assert ev.verdict is Verdict.QUARANTINE
-    assert "alignment" in ev.drivers
+    assert disagreeing_witnesses.verdict is Verdict.QUARANTINE
+    assert "alignment" in disagreeing_witnesses.drivers
+
+
+@given(
+    readings=st.lists(_FACET_READING_STRATEGY, max_size=6),
+    extra=st.builds(
+        FacetReading,
+        facet=st.sampled_from(list(SafetyFacet)),
+        verdict=_VERDICT_STRATEGY,
+        grounds=st.sampled_from(list(Grounds)),
+        conflict=st.booleans(),
+    ),
+)
+@settings(max_examples=300, deadline=None)
+def test_safety_adding_a_reading_never_loosens(readings: list[FacetReading], extra: FacetReading) -> None:
+    """Monotone in evidence: adding any safety reading never lowers the safety verdict."""
+    before = MOD.evaluate_safety(readings).verdict
+    after = MOD.evaluate_safety([*readings, extra]).verdict
+    assert MOD.le(before, after), (before, after, extra)
 
 
 # ---------------------------------------------------------------------------
@@ -901,3 +949,22 @@ def test_adk_rest_api_matches_smoke_contract() -> None:
             assert sorted(out_both["demands"]) == ["challenge", "step_up"]
 
     asyncio.run(_exercise())
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_verdict"),
+    [("STRICT", "DENY"), ("WARN", "AUDIT"), ("LENIENT", "ALLOW")],
+    ids=["strict", "warn", "lenient"],
+)
+def test_omitted_dimension_is_absent_evidence_not_clean_evidence(mode: str, expected_verdict: str) -> None:
+    """An omitted dimension key is ABSENT evidence resolved by the mode table — never a silent PRESENT level 0."""
+    doc = {
+        "act_id": f"act-omitted-supply-chain-{mode.lower()}",
+        "policy_version": "v1",
+        "missing_mode": mode,
+        "dimensions": {"identity": "IAL3", "behavioral": "NORMAL", "association": "ATTESTED"},
+    }
+    res = MOD.decide(doc)
+    assert res.verdict.value == expected_verdict, (mode, res.verdict)
+    explicit = dict(doc, dimensions=dict(doc["dimensions"], supply_chain={"state": "absent"}))
+    assert MOD.decide(explicit).verdict is res.verdict
