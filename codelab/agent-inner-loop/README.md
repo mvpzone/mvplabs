@@ -44,4 +44,4 @@ gcloud run deploy timekeeper --source . --region us-central1 \
 gcloud run services proxy timekeeper --region us-central1 --port 8080
 ```
 
-Tested 2026-10-15 with google-adk 2.12.0, fastmcp 4.1.0, Python 3.13, `gemini-3.5-flash`.
+Tested 2026-10-15 with google-adk 2.12.0, fastmcp 4.1.0, Python 3.13, `gemini-3.5-flash`. Pins refreshed 2026-12-03 to google-adk 2.15.1, fastmcp 4.2.6 (offline tests pass; the live model run was not repeated).
