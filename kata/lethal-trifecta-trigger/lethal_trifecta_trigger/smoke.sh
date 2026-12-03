@@ -11,7 +11,7 @@ if [ -n "${SMOKE_URL:-}" ]; then
   TOKEN="${SMOKE_TOKEN:-local-test-token}"
 else
   if [ ! -f ../env.sh ]; then
-    echo "missing ../env.sh — run ./setup.sh from the kata folder first" >&2
+    echo "missing ../env.sh — run the shared setup first: PROJECT_ID=<your-project> ./setup.sh in the parent folder" >&2
     exit 2
   fi
   # shellcheck source=/dev/null

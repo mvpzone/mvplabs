@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ ! -f ../env.sh ]; then
-  echo "missing ../env.sh — nothing to tear down from here" >&2
+  echo "missing ../env.sh — nothing to tear down" >&2
   exit 0
 fi
 # shellcheck source=/dev/null

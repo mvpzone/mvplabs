@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-# Ensure this kata folder takes precedence over any editable install.
+# Ensure the parent folder takes precedence over any editable install.
 _CHASSIS_ROOT = str(Path(__file__).resolve().parents[2])
 if sys.path[:1] != [_CHASSIS_ROOT]:
     sys.path.insert(0, _CHASSIS_ROOT)

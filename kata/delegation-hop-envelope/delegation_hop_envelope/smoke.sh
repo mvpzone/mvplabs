@@ -6,7 +6,7 @@ KATA_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$KATA_DIR/../env.sh"
 
 if [ ! -f "$ENV_FILE" ]; then
-  echo "missing $ENV_FILE — run ./setup.sh from the kata folder first" >&2
+  echo "missing $ENV_FILE — run the shared setup first: PROJECT_ID=<your-project> ./setup.sh in the parent folder" >&2
   exit 2
 fi
 
