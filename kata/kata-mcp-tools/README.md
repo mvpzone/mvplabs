@@ -6,6 +6,8 @@ so each kata brings its own agent and policy but not its own copy of a tool serv
 Everything is deterministic and self-contained: nothing real is read or changed, and no tool calls out to the
 internet. FastMCP 4 on the MCP 2.x SDK, stateless streamable HTTP (any instance answers any call).
 
+## What it serves
+
 **Toys** (read-only): `echo` · `time` · `joke` · `weather` · `prime` · `roll` (loaded dice: same spec, same roll) ·
 `morse` · `roman` · `moon` · `get_profile`
 
@@ -32,6 +34,8 @@ library versions, revision) · `kata://jokes` · `kata://fortunes` · `profile:/
 
 **Prompt**: `explain_like_im_five(topic)`
 
+## How a kata uses it
+
 In [`stock-agent-registry`](../stock-agent-registry/) the gateway policy allows `tools/list` and every tool the toolspec marks read-only (e.g. `weather`) and refuses `delete_profile`, on this same server.
 
 Deployed as Cloud Run service `kata-mcp-tools` with `--functional-type=mcp-server --no-allow-unauthenticated`
@@ -39,14 +43,16 @@ and `--identity-type=agent-identity` (label `adk-kata=shared`): it runs as its o
 service account, and Cloud Run auto-registers it and its tools in Agent Registry where Agent Registry is set up.
 The identity type is immutable: to change it, run `./teardown.sh` and deploy again.
 
-### Two Agent Registry entries, on purpose
+## Two Agent Registry entries, on purpose
 
 1. **Auto-registered by Cloud Run** (`--functional-type=mcp-server`): carries the server's runtime identity, but
    **no tools**. The registry cannot crawl a private server.
 2. **Regional entry `kata-mcp-tools`**, registered by `setup.sh` with [`toolspec.json`](toolspec.json): carries
    every tool, with `readOnlyHint` / `destructiveHint` annotations and an IAP policy hint (`transfer_credits` always
-   needs a human). Agent Gateway tool-level policy (`destination.agent_registry.mcp_server.tool.name`) only sees
+   needs a human). Agent Gateway tool-level policy (`destination.agent_registry.mcp_server.tool.*`) only sees
    tools that are in a registered tool spec, so a gateway kata points its policy at this entry.
+
+## Deploy, run, remove
 
 `toolspec.json` is generated from `server.py` (`python kata_mcp_tools/gen_toolspec.py` from this folder; stays under the registry's
 10 KB limit) and a test fails if it goes stale.

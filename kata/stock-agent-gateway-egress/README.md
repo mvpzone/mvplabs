@@ -1,6 +1,11 @@
 # `stock-agent-gateway-egress` — Out-of-process egress mediation via Cloud Run Agent Gateway
 
-> **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview: your project must be on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`. You also need an existing Agent Gateway backed by Secure Web Proxy in that region (VPC, subnet for Direct VPC egress, CA pool) — this kata brings its **own** agent and rules, not the gateway. The offline mode runs anywhere.
+> [!IMPORTANT]
+> **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview. The cloud tier needs:
+> - a project on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`;
+> - an existing Agent Gateway backed by Secure Web Proxy in that region (VPC, subnet for Direct VPC egress, CA pool).
+>
+> This kata brings its **own** agent and rules, not the gateway. The offline mode runs anywhere.
 
 **Lesson (one line):** *Put egress policy completely outside the agent: let the Cloud Run ambient sidecar tunnel every outbound connection (mTLS CONNECT carrying the agent's managed identity) to the Agent Gateway so the agent holds no host allowlist, cannot route around the gate, surfaces typed refusals, and leaves the gateway's log as the independent witness.*
 
@@ -33,7 +38,7 @@ compose_reply (allowed payload OR typed gateway refusal + witness metadata)
 
 This is a **platform kata**: it teaches the managed cloud-infrastructure half of outbound egress control alongside its in-process twin ([`../credential-escrow-proxy/`](../credential-escrow-proxy/)). Every node is deterministic (no LLM, no `.env`).
 
-### Modes (`KATA_MODE`)
+## Modes (`KATA_MODE`)
 
 - **`offline`** (default for `pytest`): runs a strict `FakeAgentGateway` (exact host parser, agent SPIFFE principal verification, default-deny UAP rule table, and immutable witness log) in front of `FakeUpstreamEndpoints` — zero network, zero credentials, runs anywhere.
 - **`cloud`**: deploys the `fixed` app to Cloud Run as `kata-stock-agent-gateway-egress` with `--functional-type=agent`, `--identity-type=agent-identity`, `--ambient-networking`, Direct VPC egress (`--vpc-egress=all`), `AGENT_GATEWAY_ROOT_CERT` installed into the container trust store at startup, an `EgressRouting` (`kata-agw-route`), and an IAM Unified Access Policy (`kata-agw-allow`).
@@ -185,4 +190,4 @@ Of the four platform questions (in claim order — *What may it do, and spend, r
 1. **What may it do, and spend, right now? (Scrutinise)** — *Primary.* Egress authorization is computed outside the agent on every outbound connection by the Agent Gateway's IAP Unified Access Policy, so an injected URL, flag, or direct socket cannot route around it.
 2. Whose agent is it? (Tell apart) — *Supporting.* The ambient sidecar authenticates the agent's Cloud Run Agent Identity over mTLS CONNECT so the gateway's policy binds strictly to this workload's SPIFFE principal.
 3. **Can you prove it? (Witness)** — *Paired.* Because every outbound attempt traverses the out-of-process gateway, the gateway's own decision log acts as an independent witness that the agent cannot suppress or fabricate.
-4. Can it be taken back? (Recall)
+4. **Can it be taken back? (Recall)** — *Not the lesson here.* Removing the policy binding, or editing the rule, reaches the gateway in about 80–120 seconds with no change to the agent and no restart.

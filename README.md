@@ -28,23 +28,40 @@ Workshop labs live under [`labs/`](labs/). Writing a new one? Start from the tem
 
 [`kata/`](kata/) — single-lesson exercises: one bug, one fix, one test. Walkthroughs on [devnull.fyi/labs](https://devnull.fyi/labs/).
 
+### Testing basics (Python only)
+
 | Kata | Lesson |
 |------|--------|
 | [strict-mocks](kata/strict-mocks/) | A mock that answers anything proves only that your code asked |
 | [hermetic-suite](kata/hermetic-suite/) | A suite that degrades cleanly on `OSError` still fails hermeticity unless the harness tracks every outbound destination |
 | [decision-router](kata/decision-router/) | A model that must choose will always choose: act only above a confidence threshold, otherwise fall back |
+
+### ADK katas: four questions for every agent
+
+One ADK 2.x app each, `broken/` and `fixed/`, deterministic offline tests (no LLM, no credentials), optional cloud tier.
+
+| Kata | Lesson |
+|------|--------|
 | [lethal-trifecta-trigger](kata/lethal-trifecta-trigger/) | Permitted tools become an exfiltration path in order: track untrusted read, private read, egress, and hold before the egress runs |
 | [delegation-hop-envelope](kata/delegation-hop-envelope/) | The user's token stops at the front door; each hop gets a fresh, request-bound, single-callee pass that only narrows |
 | [witness-receipt-and-completeness](kata/witness-receipt-and-completeness/) | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed |
 | [decoy-hold-and-lift](kata/decoy-hold-and-lift/) | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it |
 | [credential-escrow-proxy](kata/credential-escrow-proxy/) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check |
+
+### Platform katas: the managed half of the control
+
+The same controls on managed Google Cloud services. Offline tests run anywhere; `local` / `cloud` need a project. Shared MCP server: [`kata-mcp-tools`](kata/kata-mcp-tools/).
+
+| Kata | Lesson |
+|------|--------|
 | [delegated-query](kata/delegated-query/) | Exchange the user's token at STS for a federated user token, bind the asker as a parameter, and let warehouse row-level security hold even when the SQL filter is dropped |
 | [stock-agent-identity](kata/stock-agent-identity/) | The agent gets its own verifiable identity (an X.509 SPIFFE SVID exchanged at mTLS STS): never the user's bearer token, never a downloaded key |
 | [stock-auth-manager-escrow](kata/stock-auth-manager-escrow/) | The Maps key lives in Agent Identity Auth Manager; the tool code never changes, custody is one setting, and revoking one grant cuts the agent off |
 | [stock-agent-gateway-egress](kata/stock-agent-gateway-egress/) | The Cloud Run ambient sidecar tunnels every outbound call to the Agent Gateway; allowed hosts pass, the rest are refused before they leave (cloud: **early access**) |
 | [stock-agent-registry](kata/stock-agent-registry/) | MCP servers auto-register on deploy; the gateway allows the tools the registry toolspec marks read-only (e.g. `weather`), refuses `delete_profile` on the same server, and refuses unregistered look-alikes (cloud: **early access**) |
 
-The `stock-*` and `delegated-query` katas are **platform katas** (the managed Google Cloud half of each control); the two gateway katas need Agent Gateway for Cloud Run, a gated early-access preview — see [`kata/`](kata/README.md#platform-katas--the-managed-half-of-the-control). Shared MCP server for them: [`kata-mcp-tools`](kata/kata-mcp-tools/).
+> [!NOTE]
+> The two gateway katas need Agent Gateway for Cloud Run, a gated early-access preview: see [`kata/`](kata/README.md#platform-katas--the-managed-half-of-the-control).
 
 ## ADK Recipes
 

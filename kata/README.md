@@ -1,7 +1,17 @@
 # Katas
 
 Small, single-lesson exercises: one bug, one fix, one test, 10–20 minutes. Each folder has the broken and the fixed
-code side by side, and a walkthrough on [devnull.fyi/labs](https://devnull.fyi/labs/).
+code side by side.
+
+| Group | What you need | Katas |
+|---|---|---|
+| [Testing basics](#testing-basics--start-here) | Python only | 3 |
+| [ADK katas](#adk-katas--four-questions-for-every-agent) | Python 3.13 + `uv`; offline, no LLM, no credentials | 5 |
+| [Platform katas](#platform-katas--the-managed-half-of-the-control) | offline tests anywhere; a Google Cloud project for `local` / `cloud` | 5 + a shared MCP server |
+
+## Testing basics — start here
+
+Each has a walkthrough on [devnull.fyi/labs](https://devnull.fyi/labs/).
 
 | Kata | Lesson | Walkthrough |
 |---|---|---|
@@ -9,18 +19,24 @@ code side by side, and a walkthrough on [devnull.fyi/labs](https://devnull.fyi/l
 | [hermetic-suite](hermetic-suite/) | Block outbound DNS and sockets, attribute violations to the owning test, and catch env leaks | [20 min](https://devnull.fyi/labs/make-the-suite-hermetic/) |
 | [decision-router](decision-router/) | A model that must choose will always choose: act only above a confidence threshold, otherwise fall back | [15 min](https://devnull.fyi/labs/a-router-that-always-answers-will-misroute/) |
 
-## Prerequisites (ADK and platform katas)
+## Prerequisites for the ADK and platform katas
+
+### Python
 
 - Python **3.13** and [`uv`](https://docs.astral.sh/uv/); each kata installs its own dependencies (`uv venv && uv pip install -e .`).
 
-**Cloud tier: the `gcloud` CLI**
+### Cloud tier: the `gcloud` CLI
+
 - Validated with **Google Cloud SDK 594.0.1** (components `alpha` and `beta` at 2026.11.21). Use that version or newer;
   older SDKs are untested and may lack `agent-registry`, `iam access-policies` or `--identity-type=agent-identity`.
 - Install the preview components: `gcloud components install alpha beta` (the platform katas call
   `gcloud alpha network-services egress-routings`, `gcloud beta run deploy` and `gcloud beta network-services agent-gateways`).
 - Signed in (`gcloud auth login`) to a project you may create resources in.
 
-**Your coding agent (agy or Claude Code): recommended, never required by the tests**
+### Your coding agent (agy or Claude Code)
+
+Recommended, never required by the tests.
+
 - **ADK skills** (`google-agents-cli`: ADK code patterns, deploy, eval): follow the
   [agents-cli getting-started guide](https://google.github.io/agents-cli/guide/getting-started/) for your coding agent:
   `uvx google-agents-cli setup` installs the CLI and the skills for the agents it detects; `npx skills add google/agents-cli`
@@ -56,6 +72,14 @@ These teach the half of a control that lives *outside* the app, on managed Googl
 | [stock-agent-gateway-egress](stock-agent-gateway-egress/) | Out-of-process egress mediation | The Cloud Run ambient sidecar tunnels every outbound call to the Agent Gateway; allowed hosts pass, the rest are refused before they leave. | cloud (**early access**) |
 | [stock-agent-registry](stock-agent-registry/) | Registered tools, tool-level policy | MCP servers auto-register on deploy; the gateway allows the tools the registry toolspec marks read-only (e.g. `weather`), refuses `delete_profile` on the same server, and refuses unregistered look-alikes. | cloud (**early access**) |
 
-> **Early access:** the two gateway katas need **Agent Gateway for Cloud Run, a gated Limited Preview** — your project must be on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1` — and an existing Agent Gateway backed by Secure Web Proxy (the registry kata also needs Agent Registry in the same region). They bring their own agent, route and policy, not the gateway. Their offline tests run anywhere.
+> [!IMPORTANT]
+> **Early access.** The two gateway katas need **Agent Gateway for Cloud Run, a gated Limited Preview**:
+> - a project on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`;
+> - an existing Agent Gateway backed by Secure Web Proxy in that region;
+> - for `stock-agent-registry`, Agent Registry set up in the same region.
+>
+> They bring their own agent, route and policy, not the gateway. Their offline tests run anywhere.
 
-**Shared MCP server:** [`kata-mcp-tools`](kata-mcp-tools/) is one synthetic MCP server (toys like `joke`, `weather` and `prime`; httpbin-style debugging like `trace`, `env` and `status_code`; a few writes such as `delete_profile` for policies to refuse; resources `kata://whoami` and `kata://version`) that any kata needing an MCP destination uses instead of bringing its own. Deploy it before `stock-agent-registry`. It runs on your laptop too.
+### Shared MCP server
+
+[`kata-mcp-tools`](kata-mcp-tools/) is one synthetic MCP server (toys like `joke`, `weather` and `prime`; httpbin-style debugging like `trace`, `env` and `status_code`; a few writes such as `delete_profile` for policies to refuse; resources `kata://whoami` and `kata://version`) that any kata needing an MCP destination uses instead of bringing its own. Deploy it before `stock-agent-registry`. It runs on your laptop too.

@@ -88,7 +88,7 @@ Sample inputs to try in the UI (offline mode):
 - Unlisted actor refused at STS exchange: `{"user": "alice", "actor": "rogue-unlisted-agent"}`
 - User with no RLS policy grant (0 rows): `{"user": "carol", "drop_filter": true}`
 
-### Platform resources (`setup.sh` / `teardown.sh`)
+## Platform resources (`setup.sh` / `teardown.sh`)
 
 | Resource | Name | Label / Cleanup |
 |---|---|---|
@@ -117,4 +117,4 @@ Of the four platform questions (in claim order):
 1. **What may it do, and spend, right now? (Scrutinise)** — *Paired.* The WIF provider's attribute condition refuses unlisted actors at token exchange, and warehouse row-level security denies rows to any principal without an explicit policy grant.
 2. **Whose agent is it? (Tell apart)** — *Primary.* Every warehouse query executes under a short-lived federated credential naming the signed-in user (`SESSION_USER()` = `principal://.../subject/<sub>`), never under the agent's own broad identity.
 3. Can you prove it? (Witness)
-4. Can it be taken back? (Recall)
+4. **Can it be taken back? (Recall)** — *Not covered by this kata.*
