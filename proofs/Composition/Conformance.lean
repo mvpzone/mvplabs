@@ -10,7 +10,7 @@ namespace Conf
 
 /-- Supply-chain / Behavioral / Association scale: 0 Allow · 1 Audit · 2 Challenge · ≥3 Quarantine. -/
 def lvlV : Nat → V | 0 => .allow | 1 => .audit | 2 => .challenge | _ => .quarantine
-/-- Identity scale: IAL3 Allow · IAL2 Allow · IAL1 Audit · past Quarantine. -/
+/-- Identity scale: AAL3 Allow · AAL2 Allow · AAL1 Audit · past Quarantine. Levels are the session's authentication assurance (AAL); a principal below the scope's proofing (IAL) floor is the absorbing level, like Anonymous. -/
 def idV : Nat → V | 0 => .allow | 1 => .allow | 2 => .audit | _ => .quarantine
 /-- μ: ≤1 Allow · 2 Challenge · 3 Step-Up ∨ Challenge · ≥4 Deny. -/
 def muV : Nat → V | 0 => .allow | 1 => .allow | 2 => .challenge | 3 => .both | _ => .deny
@@ -52,7 +52,7 @@ def ev (a : Pos) (s b x : Nat) : Ev := fun d => match d with
 /-- `M` at consequence 0 (Θ ignores κ). -/
 def cell (a : Pos) (s b x : Nat) : V := Θ.M 0 (ev a s b x)
 
-/-- The 12 Identity × Supply Chain cells (rows IAL3 · IAL2 · IAL1 · Anon; columns VER · DEG · CRIT). -/
+/-- The 12 Identity × Supply Chain cells (rows AAL3 · AAL2 · AAL1 · Anon; columns VER · DEG · CRIT). -/
 example : [cell (.lvl 0) 0 0 0, cell (.lvl 0) 1 0 0, cell (.lvl 0) 2 0 0]
     = [.allow, .audit, .challenge] := by decide
 example : [cell (.lvl 1) 0 0 0, cell (.lvl 1) 1 0 0, cell (.lvl 1) 2 0 0]
@@ -61,7 +61,7 @@ example : [cell (.lvl 2) 0 0 0, cell (.lvl 2) 1 0 0, cell (.lvl 2) 2 0 0]
     = [.audit, .both, .deny] := by decide
 example : [cell .abs 0 0 0, cell .abs 1 0 0, cell .abs 2 0 0] = [.deny, .deny, .deny] := by decide
 
-/-- Additional cells beyond the 12-cell table: IAL2 × past-perimeter → Deny; IAL2 × DEG × Minor anomaly → Step-Up ∨ Challenge. -/
+/-- Additional cells beyond the 12-cell table: AAL2 × past-perimeter → Deny; AAL2 × DEG × Minor anomaly → Step-Up ∨ Challenge. -/
 example : cell (.lvl 1) 3 0 0 = .deny := by decide
 example : cell (.lvl 1) 1 1 0 = .both := by decide
 
@@ -70,12 +70,12 @@ example : cell (.lvl 0) 1 0 0 = .audit := by decide          -- CVE alone → Au
 example : cell (.lvl 0) 0 2 0 = .challenge := by decide      -- pattern anomaly → Challenge (V_B)
 example : cell (.lvl 0) 0 0 2 = .challenge := by decide      -- non-attested → Challenge (V_A)
 example : cell (.lvl 0) 0 2 2 = .quarantine := by decide     -- Major + non-attested: r = 4 → Quarantine
-example : cell (.lvl 2) 0 0 0 = .audit := by decide          -- Low IAL, all else clean → V_I (the floor)
+example : cell (.lvl 2) 0 0 0 = .audit := by decide          -- Low AAL, all else clean → V_I (the floor)
 example : Θ.M 0 (fun d => if d = .A then .abs else .lvl 0) = .deny := by decide  -- Flagged → Deny
 example : Θ.M 0 (fun d => if d = .B then .abs else .lvl 0) = .deny := by decide  -- Critical behavior → Deny
 
 /-- Diamond across a chain (`P11_chain_*`): an upstream `stepUp` hop joined (`jfold`) with a
-single-hop `challenge` cell (IAL2 × degraded) yields `both`; each hop alone keeps its own verdict. -/
+single-hop `challenge` cell (AAL2 × degraded) yields `both`; each hop alone keeps its own verdict. -/
 example : jfold [.stepUp] = .stepUp := by decide
 example : cell (.lvl 1) 1 0 0 = .challenge := by decide
 example : jfold [cell (.lvl 1) 1 0 0] = .challenge := by decide

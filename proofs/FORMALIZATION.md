@@ -171,7 +171,7 @@ Late or newly arriving evidence can revise an earlier verdict, subject to four r
 
 [`Composition/Conformance.lean`](Composition/Conformance.lean) defines one concrete calibration `Θ` (evaluated at fixed consequence `κ = 0`):
 
-- **Identity (`idV`):** `0` (IAL3) → `allow`, `1` (IAL2) → `allow`, `2` (IAL1) → `audit`, `≥ 3` → `quarantine`, `abs` (anonymous) → `deny`.
+- **Identity (`idV`):** `0` (AAL3) → `allow`, `1` (AAL2) → `allow`, `2` (AAL1) → `audit`, `≥ 3` → `quarantine`, `abs` (anonymous, or below the scope's proofing floor) → `deny`.
 - **Supply chain, behavior, association, and `ρ` (`lvlV`):** `0` → `allow`, `1` → `audit`, `2` → `challenge`, `≥ 3` → `quarantine`, `abs` → `deny`.
 - **Meeting term `μ` (`muV`):** `≤ 1` → `allow`, `2` → `challenge`, `3` → `both`, `≥ 4` → `deny`.
 
@@ -179,26 +179,26 @@ With behavior and association clean (`b = 0`, `x = 0`), `M = (join of inspectors
 
 | Identity \ Supply Chain | Verified (`0`) | Degraded (`1`) | Critical (`2`) |
 |---|---|---|---|
-| **IAL3** (`0`) | `allow` | `audit` | `challenge` |
-| **IAL2** (`1`) | `allow` | `challenge` | `both` |
-| **IAL1** (`2`) | `audit` | `both` | `deny` |
+| **AAL3** (`0`) | `allow` | `audit` | `challenge` |
+| **AAL2** (`1`) | `allow` | `challenge` | `both` |
+| **AAL1** (`2`) | `audit` | `both` | `deny` |
 | **Anonymous** (`abs`) | `deny` | `deny` | `deny` |
 
 Additional single-dimension and multi-dimension cases checked in [`Composition/Conformance.lean`](Composition/Conformance.lean):
 
 | Inputs | Verdict | Why |
 |---|---|---|
-| IAL2 (`a = 1`) × past-perimeter supply chain (`s = 3`) | `deny` | `m = 4` → `μ(4) = deny` |
-| IAL2 (`a = 1`) × degraded supply chain (`s = 1`) × minor behavior (`b = 1`) | `both` | `r = 2`, `m = 3` → `μ(3) = both` |
-| IAL3 × degraded supply chain alone (`s = 1`) | `audit` | supply-chain inspector floor |
-| IAL3 × major behavioral anomaly alone (`b = 2`) | `challenge` | behavioral inspector floor |
-| IAL3 × non-attested association alone (`x = 2`) | `challenge` | association inspector floor |
-| IAL3 × major behavior (`b = 2`) + non-attested association (`x = 2`) | `quarantine` | `r = 4`, `a = 0` (`m = 0`) → `ρ(4) = quarantine` |
-| IAL1 (`a = 2`), all other dimensions clean | `audit` | identity inspector floor alone |
+| AAL2 (`a = 1`) × past-perimeter supply chain (`s = 3`) | `deny` | `m = 4` → `μ(4) = deny` |
+| AAL2 (`a = 1`) × degraded supply chain (`s = 1`) × minor behavior (`b = 1`) | `both` | `r = 2`, `m = 3` → `μ(3) = both` |
+| AAL3 × degraded supply chain alone (`s = 1`) | `audit` | supply-chain inspector floor |
+| AAL3 × major behavioral anomaly alone (`b = 2`) | `challenge` | behavioral inspector floor |
+| AAL3 × non-attested association alone (`x = 2`) | `challenge` | association inspector floor |
+| AAL3 × major behavior (`b = 2`) + non-attested association (`x = 2`) | `quarantine` | `r = 4`, `a = 0` (`m = 0`) → `ρ(4) = quarantine` |
+| AAL1 (`a = 2`), all other dimensions clean | `audit` | identity inspector floor alone |
 | Flagged association (`abs`), all other dimensions clean | `deny` | absorbing level |
 | Critical behavior (`abs`), all other dimensions clean | `deny` | absorbing level |
 
-In this concrete calibration, a single hop never yields a bare `stepUp`: the identity scale (`idV`) has no `stepUp` level, and when short authority meets present risk (`muV`), `stepUp` appears already joined with `challenge` as `both`. A bare `stepUp` enters as an upstream hop's verdict; [`Composition/Conformance.lean`](Composition/Conformance.lean) includes a worked chain example (`jfold`, per `P11_chain_*`) where an upstream `stepUp` hop alone stays `stepUp`, the IAL2 × degraded cell alone is `challenge`, and joining the two across a chain produces `both`. The identity dimension is graded on identity assurance levels (IAL, NIST SP 800-63A); on the wire, a step-up demand is typically rendered as an authentication-strength challenge (AAL / `acr`, RFC 9470).
+In this concrete calibration, a single hop never yields a bare `stepUp`: the identity scale (`idV`) has no `stepUp` level, and when short authority meets present risk (`muV`), `stepUp` appears already joined with `challenge` as `both`. A bare `stepUp` enters as an upstream hop's verdict; [`Composition/Conformance.lean`](Composition/Conformance.lean) includes a worked chain example (`jfold`, per `P11_chain_*`) where an upstream `stepUp` hop alone stays `stepUp`, the AAL2 × degraded cell alone is `challenge`, and joining the two across a chain produces `both`. Identity is graded on how the session was authenticated (AAL, NIST SP 800-63B) above a proofing floor (IAL, 800-63A) — below the floor the principal is absent, identity's absorbing level; a step-up demand is rendered on the wire as an authentication-strength challenge (`acr` / `max_age`, RFC 9470).
 
 Each row and example is checked directly by Lean's `decide` tactic. Because `Θ_admissible` proves that `Θ` satisfies all five shape rules (`Θ.Adm`), every general theorem over admissible calibrations (`P1`–`P12`, `P16`) applies to `Θ` automatically.
 

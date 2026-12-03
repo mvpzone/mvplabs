@@ -68,10 +68,10 @@ class Pos:
 ABSORBING = Pos(level=None)
 
 IDENTITY_LEVELS: dict[str, Pos] = {
-    "IAL3": Pos.lvl(0),
-    "IAL2": Pos.lvl(1),
-    "IAL1": Pos.lvl(2),
-    "PAST_IAL1": Pos.lvl(3),
+    "AAL3": Pos.lvl(0),
+    "AAL2": Pos.lvl(1),
+    "AAL1": Pos.lvl(2),
+    "PAST_AAL1": Pos.lvl(3),
     "ANONYMOUS": ABSORBING,
     "ABSORBING": ABSORBING,
 }

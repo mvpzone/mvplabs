@@ -39,6 +39,7 @@ from .trust import (
     ASSOCIATION_LEVELS,
     BEHAVIORAL_LEVELS,
     Dim,
+    IAL_RANKS,
     IDENTITY_LEVELS,
     Pos,
     RISK_DIMS,
@@ -50,6 +51,8 @@ from .trust import (
     inspect_identity,
     inspect_supply_chain,
     lvl_verdict,
+    parse_ial_rank,
+    parse_identity_mapping,
     parse_pos,
 )
 
@@ -72,6 +75,7 @@ __all__ = [
     "GateReviewLog",
     "Grounds",
     "HopResult",
+    "IAL_RANKS",
     "IDENTITY_LEVELS",
     "MIN_ACTS_FOR_SHARE_CHECK",
     "MissingMode",
@@ -114,6 +118,8 @@ __all__ = [
     "m_of",
     "meet",
     "mu",
+    "parse_ial_rank",
+    "parse_identity_mapping",
     "parse_pos",
     "resolve_dimension",
     "review_policy",

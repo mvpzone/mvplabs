@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from .lattice import Verdict, join, join_all
 from .missing import DimensionEvidence, EvidenceState, MissingMode, ResolvedDimension, resolve_dimension
-from .trust import ALL_DIMS, Dim, Pos, RISK_DIMS, lvl_verdict
+from .trust import ALL_DIMS, Dim, Pos, RISK_DIMS, lvl_verdict, parse_identity_mapping
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ def rsrc(readings: Iterable[Reading]) -> int:
 
 
 def a_of(identity_pos: Pos) -> int:
-    """Authority-shortness step from Identity (0 if absorbing or IAL3)."""
+    """Authority-shortness step from Identity (0 if absorbing or AAL3)."""
     return identity_pos.step
 
 
@@ -91,7 +92,7 @@ class TrustEvaluation:
 
 def _normalize_dimension_input(
     dim: Dim,
-    value: DimensionEvidence | Pos | None,
+    value: DimensionEvidence | Pos | Mapping[str, Any] | None,
 ) -> DimensionEvidence:
     if value is None:
         return DimensionEvidence(dim=dim, state=EvidenceState.ABSENT)
@@ -99,11 +100,19 @@ def _normalize_dimension_input(
         if value.dim is not dim:
             raise ValueError(f"dimension mismatch: slot {dim.value} got {value.dim.value}")
         return value
+    if dim is Dim.IDENTITY and isinstance(value, Mapping):
+        raw_state = str(value.get("state", "present")).strip().lower()
+        state = EvidenceState(raw_state)
+        source = str(value["source"]) if value.get("source") else None
+        if state is EvidenceState.PRESENT:
+            pos = parse_identity_mapping(value)
+            return DimensionEvidence(dim=dim, state=state, pos=pos, source=source)
+        return DimensionEvidence(dim=dim, state=state, pos=Pos.lvl(0), source=source)
     return DimensionEvidence(dim=dim, state=EvidenceState.PRESENT, pos=value)
 
 
 def evaluate_trust(
-    dimensions: Mapping[Dim, DimensionEvidence | Pos],
+    dimensions: Mapping[Dim, DimensionEvidence | Pos | Mapping[str, Any]],
     *,
     mode: MissingMode = MissingMode.STRICT,
     extra_readings: Iterable[Reading] = (),

@@ -11,7 +11,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": "VERIFIED",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -22,34 +22,34 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             "utility": {"verdict": "ALLOW", "grounds": "act"},
         },
     },
-    "ial2_degraded": {
-        "act_id": "act-ial2-degraded",
+    "aal2_degraded": {
+        "act_id": "act-aal2-degraded",
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL2",
+            "identity": "AAL2",
             "supply_chain": "DEGRADED",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
         },
     },
-    "ial2_critical": {
-        "act_id": "act-ial2-critical",
+    "aal2_critical": {
+        "act_id": "act-aal2-critical",
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL2",
+            "identity": "AAL2",
             "supply_chain": "CRITICAL",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
         },
     },
-    "ial1_critical": {
-        "act_id": "act-ial1-critical",
+    "aal1_critical": {
+        "act_id": "act-aal1-critical",
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL1",
+            "identity": "AAL1",
             "supply_chain": "CRITICAL",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -60,7 +60,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": "COMPROMISED",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -74,7 +74,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             {
                 "hop_id": "origin_principal",
                 "dimensions": {
-                    "identity": "IAL3",
+                    "identity": "AAL3",
                     "supply_chain": "VERIFIED",
                     "behavioral": "NORMAL",
                     "association": "ATTESTED",
@@ -92,12 +92,12 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             },
         ],
     },
-    "ial2_past_perimeter": {
-        "act_id": "act-ial2-past-perimeter",
+    "aal2_past_perimeter": {
+        "act_id": "act-aal2-past-perimeter",
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL2",
+            "identity": "AAL2",
             "supply_chain": "PAST_CRITICAL",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -108,7 +108,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": {"state": "pending"},
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -119,7 +119,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": {"state": "absent"},
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -130,7 +130,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "WARN",
         "dimensions": {
-            "identity": "IAL2",
+            "identity": "AAL2",
             "supply_chain": {"state": "absent"},
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -141,7 +141,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL2",
+            "identity": "AAL2",
             "supply_chain": "VERIFIED",
             "behavioral": {"state": "absent_history"},
             "association": {"state": "absent_history"},
@@ -152,7 +152,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "LENIENT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": {"state": "digest_mismatch"},
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -163,7 +163,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": "VERIFIED",
             "behavioral": "NORMAL",
             "association": "ATTESTED",
@@ -179,7 +179,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "policy_version": "v1",
         "missing_mode": "STRICT",
         "dimensions": {
-            "identity": "IAL3",
+            "identity": "AAL3",
             "supply_chain": "VERIFIED",
             "behavioral": "NORMAL",
             "association": "ATTESTED",

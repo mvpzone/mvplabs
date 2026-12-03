@@ -3,7 +3,7 @@
 # Proves:
 #   1) all clean -> ALLOW
 #   2) strong identity x COMPROMISED supply chain -> DENY (no masking, non-empty drivers)
-#   3) IAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)
+#   3) AAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)
 set -euo pipefail
 
 KATA_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -87,7 +87,7 @@ PY
 SID=$(create_session "smoke-user")
 
 echo "2/4 proving all-clean evidence -> ALLOW"
-CLEAN_DOC='{"act_id":"smoke-clean","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"IAL3","supply_chain":"VERIFIED","behavioral":"NORMAL","association":"ATTESTED"}}'
+CLEAN_DOC='{"act_id":"smoke-clean","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"AAL3","supply_chain":"VERIFIED","behavioral":"NORMAL","association":"ATTESTED"}}'
 resp_clean=$(run_turn "smoke-user" "${SID}" "${CLEAN_DOC}")
 python3 - "${resp_clean}" <<'PY'
 import json, sys
@@ -103,7 +103,7 @@ print(f"PASS all_clean: verdict={out['verdict']} r={out['compounding_r']}")
 PY
 
 echo "3/4 proving strong identity x COMPROMISED supply chain -> DENY (no masking)"
-COMP_DOC='{"act_id":"smoke-compromised","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"IAL3","supply_chain":"COMPROMISED","behavioral":"NORMAL","association":"ATTESTED"}}'
+COMP_DOC='{"act_id":"smoke-compromised","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"AAL3","supply_chain":"COMPROMISED","behavioral":"NORMAL","association":"ATTESTED"}}'
 resp_comp=$(run_turn "smoke-user" "${SID}" "${COMP_DOC}")
 python3 - "${resp_comp}" <<'PY'
 import json, sys
@@ -114,8 +114,8 @@ assert "supply_chain" in out["drivers"], out
 print(f"PASS compromised_no_masking: verdict={out['verdict']} drivers={out['drivers']}")
 PY
 
-echo "4/4 proving IAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)"
-BOTH_DOC='{"act_id":"smoke-both","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"IAL2","supply_chain":"CRITICAL","behavioral":"NORMAL","association":"ATTESTED"}}'
+echo "4/4 proving AAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)"
+BOTH_DOC='{"act_id":"smoke-both","policy_version":"v1","missing_mode":"STRICT","dimensions":{"identity":"AAL2","supply_chain":"CRITICAL","behavioral":"NORMAL","association":"ATTESTED"}}'
 resp_both=$(run_turn "smoke-user" "${SID}" "${BOTH_DOC}")
 python3 - "${resp_both}" <<'PY'
 import json, sys
@@ -123,7 +123,7 @@ evs = json.loads(sys.argv[1])
 out = [e["output"] for e in evs if isinstance(e.get("output"), dict)][-1]
 assert out["verdict"] == "BOTH", out
 assert sorted(out["demands"]) == ["challenge", "step_up"], out
-print(f"PASS ial2_critical_both: verdict={out['verdict']} demands={out['demands']}")
+print(f"PASS aal2_critical_both: verdict={out['verdict']} demands={out['demands']}")
 PY
 
 echo "ok — all smoke checks passed against ${URL}"

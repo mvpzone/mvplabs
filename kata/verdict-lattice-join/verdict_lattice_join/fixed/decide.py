@@ -14,7 +14,7 @@ from .compound import Reading, TrustEvaluation, evaluate_trust
 from .lattice import Verdict, join
 from .missing import DimensionEvidence, EvidenceState, MissingMode
 from .safety import FacetReading, Grounds, SafetyEvaluation, SafetyFacet, evaluate_safety
-from .trust import ALL_DIMS, Dim, Pos, parse_pos
+from .trust import ALL_DIMS, Dim, Pos, parse_identity_mapping, parse_pos
 
 VARIANT = "fixed"
 
@@ -74,7 +74,10 @@ def _parse_dimension_entry(dim: Dim, raw: Any) -> DimensionEvidence:
         state = EvidenceState(raw_state)
         source = str(raw["source"]) if raw.get("source") else None
         if state is EvidenceState.PRESENT:
-            pos = parse_pos(dim, raw.get("level", 0))
+            if dim is Dim.IDENTITY:
+                pos = parse_identity_mapping(raw)
+            else:
+                pos = parse_pos(dim, raw.get("level", 0))
             return DimensionEvidence(dim=dim, state=state, pos=pos, source=source)
         return DimensionEvidence(dim=dim, state=state, pos=Pos.lvl(0), source=source)
     if isinstance(raw, str):

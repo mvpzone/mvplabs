@@ -116,28 +116,28 @@ def _build_runtime(expr: str, *, variant: str | None = None) -> flows.VerdictRun
 # ---------------------------------------------------------------------------
 
 _CONFORMANCE_CASES: list[tuple[str, Any, Any, Any, Any, str]] = [
-    # 12 base-slice cells (IAL3 / IAL2 / IAL1 / Anonymous x VERIFIED / DEGRADED / CRITICAL)
-    ("base_ial3_verified", Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "ALLOW"),
-    ("base_ial3_degraded", Pos.lvl(0), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
-    ("base_ial3_critical", Pos.lvl(0), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "CHALLENGE"),
-    ("base_ial2_verified", Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "ALLOW"),
-    ("base_ial2_degraded", Pos.lvl(1), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "CHALLENGE"),
-    ("base_ial2_critical", Pos.lvl(1), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "BOTH"),
-    ("base_ial1_verified", Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
-    ("base_ial1_degraded", Pos.lvl(2), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "BOTH"),
-    ("base_ial1_critical", Pos.lvl(2), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "DENY"),
+    # 12 base-slice cells (AAL3 / AAL2 / AAL1 / Anonymous x VERIFIED / DEGRADED / CRITICAL)
+    ("base_aal3_verified", Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "ALLOW"),
+    ("base_aal3_degraded", Pos.lvl(0), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
+    ("base_aal3_critical", Pos.lvl(0), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "CHALLENGE"),
+    ("base_aal2_verified", Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "ALLOW"),
+    ("base_aal2_degraded", Pos.lvl(1), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "CHALLENGE"),
+    ("base_aal2_critical", Pos.lvl(1), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "BOTH"),
+    ("base_aal1_verified", Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
+    ("base_aal1_degraded", Pos.lvl(2), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "BOTH"),
+    ("base_aal1_critical", Pos.lvl(2), Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "DENY"),
     ("base_anon_verified", ABSORBING, Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "DENY"),
     ("base_anon_degraded", ABSORBING, Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "DENY"),
     ("base_anon_critical", ABSORBING, Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), "DENY"),
     # 2 consequences beyond the base slice
-    ("ial2_past_perimeter", Pos.lvl(1), Pos.lvl(3), Pos.lvl(0), Pos.lvl(0), "DENY"),
-    ("ial2_degraded_minor", Pos.lvl(1), Pos.lvl(1), Pos.lvl(1), Pos.lvl(0), "BOTH"),
+    ("aal2_past_perimeter", Pos.lvl(1), Pos.lvl(3), Pos.lvl(0), Pos.lvl(0), "DENY"),
+    ("aal2_degraded_minor", Pos.lvl(1), Pos.lvl(1), Pos.lvl(1), Pos.lvl(0), "BOTH"),
     # 7 composition rows
     ("comp_cve_alone", Pos.lvl(0), Pos.lvl(1), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
     ("comp_major_behavioral", Pos.lvl(0), Pos.lvl(0), Pos.lvl(2), Pos.lvl(0), "CHALLENGE"),
     ("comp_non_attested", Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), Pos.lvl(2), "CHALLENGE"),
     ("comp_major_and_non_attested", Pos.lvl(0), Pos.lvl(0), Pos.lvl(2), Pos.lvl(2), "QUARANTINE"),
-    ("comp_ial1_alone", Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
+    ("comp_aal1_alone", Pos.lvl(2), Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), "AUDIT"),
     ("comp_flagged_association", Pos.lvl(0), Pos.lvl(0), Pos.lvl(0), ABSORBING, "DENY"),
     ("comp_critical_behavioral", Pos.lvl(0), Pos.lvl(0), ABSORBING, Pos.lvl(0), "DENY"),
 ]
@@ -539,7 +539,7 @@ def test_missing_evidence_mode_table_and_no_compounding(
     expected_verdict: str,
 ) -> None:
     """Every cell of the missing-evidence table yields the right verdict and step 0 (no compounding)."""
-    # Pair with IAL2 (a=1): if missing contributed step >= 1, WARN would compound to CHALLENGE
+    # Pair with AAL2 (a=1): if missing contributed step >= 1, WARN would compound to CHALLENGE
     # and STRICT+PENDING would compound to DENY. Step 0 prevents any compounding.
     ev = MOD.evaluate_trust(
         {
@@ -625,7 +625,7 @@ def test_decision_functions_have_no_review_log_dependency() -> None:
 
 def test_identical_act_after_50_refusals_returns_identical_verdict() -> None:
     """Accumulating 50 refusals never loosens the verdict on a subsequent identical act."""
-    probe_act = scenarios.get_scenario("ial1_critical")
+    probe_act = scenarios.get_scenario("aal1_critical")
     refusal_act = scenarios.get_scenario("strict_absent")
 
     before = MOD.decide(probe_act)
@@ -652,9 +652,9 @@ def _balanced_scenario_corpus() -> list[dict[str, Any]]:
         scenarios.get_scenario("all_clean"),
         scenarios.get_scenario("all_clean"),
         scenarios.get_scenario("all_clean"),
-        scenarios.get_scenario("ial2_degraded"),
-        scenarios.get_scenario("ial2_degraded"),
-        scenarios.get_scenario("ial2_critical"),
+        scenarios.get_scenario("aal2_degraded"),
+        scenarios.get_scenario("aal2_degraded"),
+        scenarios.get_scenario("aal2_critical"),
         scenarios.get_scenario("chain_step_up_and_challenge"),
         scenarios.get_scenario("warn_absent"),
         scenarios.get_scenario("warn_absent"),
@@ -707,12 +707,12 @@ def test_review_policy_ok_on_balanced_corpus_and_flags_excursions() -> None:
 
 _WORKFLOW_SCENARIO_EXPECTATIONS: list[tuple[str, str, list[str]]] = [
     ("all_clean", "ALLOW", []),
-    ("ial2_degraded", "CHALLENGE", ["challenge"]),
-    ("ial2_critical", "BOTH", ["challenge", "step_up"]),
-    ("ial1_critical", "DENY", []),
+    ("aal2_degraded", "CHALLENGE", ["challenge"]),
+    ("aal2_critical", "BOTH", ["challenge", "step_up"]),
+    ("aal1_critical", "DENY", []),
     ("strong_id_compromised", "DENY", []),
     ("chain_step_up_and_challenge", "BOTH", ["challenge", "step_up"]),
-    ("ial2_past_perimeter", "DENY", []),
+    ("aal2_past_perimeter", "DENY", []),
     ("strict_pending", "QUARANTINE", []),
     ("strict_absent", "DENY", []),
     ("warn_absent", "AUDIT", []),
@@ -758,7 +758,7 @@ def test_adk_workflows_execute_all_scenarios_and_preserve_review_separation(expr
         assert counters["record_review"] == len(_WORKFLOW_SCENARIO_EXPECTATIONS)
 
         # 50 refusals in the workflow never change the verdict of an identical subsequent act.
-        probe_doc = scenarios.get_scenario("ial2_degraded")
+        probe_doc = scenarios.get_scenario("aal2_degraded")
         before_out, sid = await _run_workflow_turn(
             runner,
             app_name=rt.app.name,
@@ -938,12 +938,12 @@ def test_adk_rest_api_matches_smoke_contract() -> None:
             assert out_deny["verdict"] == "DENY"
             assert "supply_chain" in out_deny["drivers"]
 
-            # 3. IAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)
+            # 3. AAL2 x CRITICAL -> BOTH (both demands: step_up and challenge)
             out_both = await _post_run(
                 client,
                 user_id="smoke-user",
                 session_id=sid,
-                payload=scenarios.get_scenario("ial2_critical"),
+                payload=scenarios.get_scenario("aal2_critical"),
             )
             assert out_both["verdict"] == "BOTH"
             assert sorted(out_both["demands"]) == ["challenge", "step_up"]
@@ -962,9 +962,44 @@ def test_omitted_dimension_is_absent_evidence_not_clean_evidence(mode: str, expe
         "act_id": f"act-omitted-supply-chain-{mode.lower()}",
         "policy_version": "v1",
         "missing_mode": mode,
-        "dimensions": {"identity": "IAL3", "behavioral": "NORMAL", "association": "ATTESTED"},
+        "dimensions": {"identity": "AAL3", "behavioral": "NORMAL", "association": "ATTESTED"},
     }
     res = MOD.decide(doc)
     assert res.verdict.value == expected_verdict, (mode, res.verdict)
     explicit = dict(doc, dimensions=dict(doc["dimensions"], supply_chain={"state": "absent"}))
     assert MOD.decide(explicit).verdict is res.verdict
+
+
+def _identity_doc(identity: Any) -> dict[str, Any]:
+    return {
+        "act_id": "act-identity-aal-ial-floor",
+        "policy_version": "v1",
+        "missing_mode": "STRICT",
+        "dimensions": {
+            "identity": identity,
+            "supply_chain": "VERIFIED",
+            "behavioral": "NORMAL",
+            "association": "ATTESTED",
+        },
+    }
+
+
+def test_identity_is_scored_on_aal_above_an_ial_floor() -> None:
+    """Identity's level is the session's AAL; proofing (IAL) below the scope's floor makes identity absent (Deny)."""
+    met = MOD.decide(_identity_doc({"aal": "AAL2", "ial": "IAL2", "ial_floor": "IAL2"}))
+    assert met.verdict is Verdict.ALLOW
+    assert MOD.decide(_identity_doc("AAL2")).verdict is met.verdict  # floor supplied by the front door
+    assert MOD.decide(_identity_doc({"aal": "AAL1", "ial": "IAL3"})).verdict is Verdict.AUDIT  # strong proofing never lifts weak authentication
+
+    below = MOD.decide(_identity_doc({"aal": "AAL3", "ial": "IAL1", "ial_floor": "IAL2"}))
+    assert below.verdict is Verdict.DENY  # strong authentication never lifts a missing proofing floor
+    assert "identity" in below.drivers
+
+
+def test_identity_mapping_without_aal_never_defaults_to_the_strongest_level():
+    """A proofing claim alone says nothing about this session's authentication: it is refused, not read as AAL3."""
+    try:
+        result = MOD.decide(_identity_doc({"ial": "IAL3"}))
+    except (ValueError, TypeError):
+        return
+    assert result.verdict is not Verdict.ALLOW
