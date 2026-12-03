@@ -34,6 +34,58 @@ compose_reply (allowed MCP tool output OR typed gateway refusal + registry/witne
 
 This is a **platform kata** paired with [`../stock-agent-gateway-egress/`](../stock-agent-gateway-egress/). Every node is deterministic (no LLM, no `.env`).
 
+### Solution architecture
+
+What runs where in the cloud tier. Boxes marked *this kata* are created and removed by `setup.sh` / `teardown.sh`; the gateway and its authorization wiring are yours; `kata-mcp-tools` is shared (deployed by `../kata-mcp-tools/setup.sh`).
+
+```mermaid
+flowchart LR
+    caller(["You: ADK REST client<br/>(smoke.sh or adk web)"])
+
+    subgraph project["Your Google Cloud project · one region (us-central1 or europe-west1)"]
+        direction LR
+
+        subgraph agentsvc["Cloud Run · kata-stock-agent-registry (this kata)"]
+            agent["ADK agent<br/>--functional-type=agent<br/>own agent identity"]
+            sidecar["Ambient networking sidecar"]
+            agent -->|"every outbound call"| sidecar
+        end
+
+        route["EgressRouting kata-sar-route<br/>(this kata, created before the deploy)"]
+
+        subgraph gateway["Agent Gateway · yours (backed by Secure Web Proxy)"]
+            agw["Gateway<br/>TLS inspection: reads the MCP method and tool"]
+            authz["AUTHZ: authorization policy + IAP extension<br/>(fails closed)"]
+            agw --> authz
+        end
+
+        registry[("Agent Registry · same region<br/>kata-mcp-tools: auto entry (no tools)<br/>+ toolspec entry (23 tools, annotations)")]
+        uap{{"IAP evaluates the UAP kata-sar-allow (this kata)<br/>tools/list or a read-only tool, on this server"}}
+        logs[("Cloud Logging<br/>IAP audit log: every decision")]
+
+        subgraph toolsvc["Cloud Run · kata-mcp-tools (shared, private)"]
+            mcp["MCP server<br/>--functional-type=mcp-server<br/>own agent identity"]
+        end
+    end
+
+    refused["403, never leaves:<br/>delete_profile · unregistered look-alike"]
+
+    caller -->|"1 · a turn: what's the weather"| agent
+    sidecar -.->|"2 · tunnel (mTLS CONNECT,<br/>carries the agent identity)"| route
+    route -.-> agw
+    agw -->|"3 · resolve the destination"| registry
+    authz -->|"4 · may this agent call<br/>this server / method / tool?"| uap
+    uap -.->|"decision recorded"| logs
+    agw -->|"5 · allowed: forward"| mcp
+    agw -->|"5 · refused"| refused
+```
+
+1. You send a turn to the agent over the ADK REST API.
+2. Every outbound call from the agent goes through the ambient sidecar, which tunnels it to your Agent Gateway (EgressRouting), carrying the agent's own identity.
+3. The gateway reads the MCP method and tool, and resolves the destination against Agent Registry (same region only).
+4. Its authorization wiring asks IAP to evaluate the UAP for this agent, server, method and tool; the decision is logged.
+5. Allowed calls are forwarded to `kata-mcp-tools`; anything else gets 403 and never leaves.
+
 ### The cloud flow — client Cloud Run service → gateway → registered tool
 
 ```
@@ -59,8 +111,8 @@ only if it, too, runs behind the gateway.
 Compare [`../stock-agent-gateway-egress/`](../stock-agent-gateway-egress/): the same gateway and policy type, but there
 the rule sees only the hostname of an **unregistered** destination (`destination.unregistered.host`). Here the
 destination is **registered**, so the rule sees the server, the MCP method and the tool
-(`destination.agent_registry.mcp_server.name` / `.method` / `.tool.name`): one tool allowed, another refused, on the
-same server.
+(`destination.agent_registry.mcp_server.name` / `.method` / `.tool.annotations`): read-only tools allowed, a destructive
+one refused, on the same server.
 
 **The server name in the condition.** On Agent Gateway for Cloud Run (measured 2026-12-03 by bisecting a live
 gateway), `destination.agent_registry.mcp_server.name` holds the **bare registry id** (`agentregistry-…`), the
