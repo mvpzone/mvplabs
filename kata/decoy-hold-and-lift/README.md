@@ -112,6 +112,8 @@ Key files:
 - **Asymmetric lift over TTL auto-release or self-lift.** Auto-expiring holds on a timer or allowing self-lift — lets a compromised agent wait out containment or unfreeze itself; requiring a distinct reviewer, reason, and `evidence_at > held_at` keeps recall non-self-reversible.
 - **Gate-adjudicated freeze proposals over direct investigator mutation.** Letting external services mutate hold state directly — bypasses rule-digest checks and witness logging; routing proposals with asker authority through `RecallEngine` keeps one audited decision path.
 - **Builds on:** SHA-256 canonical JSON rule digests and ADK `Workflow`, `@node`, and `BasePlugin` primitives.
+- **Related work:** OpenID Shared Signals Framework (SSF) 1.0 and Continuous Access Evaluation Profile (CAEP) 1.0 standardize transmitting continuous session-revocation and risk events (over Security Event Tokens, RFC 8417), and RFC 7009 defines OAuth 2.0 token revocation (differs: this kata places a read-only session quarantine that preserves transcripts and leaves identity unrevoked, rather than revoking tokens or carrying cross-system event streams).
+- **Where the standard is silent:** SSF 1.0 / CAEP 1.0 and RFC 7009 cover signaling or revoking sessions and tokens, not digest-pinned gate-seat decoy and runaway rules, correlated reopening watch threads, read-only session quarantine preserving identity and history, or asymmetric lift requiring an independent reviewer with evidence newer than the hold.
 
 ## Run it
 
