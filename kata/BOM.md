@@ -55,7 +55,8 @@ The five platform katas exercise real managed services in your own project, and 
 | [`stock-agent-gateway-egress/`](stock-agent-gateway-egress/) | Agent Gateway (self-managed, on Secure Web Proxy) · IAP Unified Access Policy · Cloud Run agent identity | one agent service, an egress route, one policy + binding — the gateway itself is yours |
 | [`stock-agent-registry/`](stock-agent-registry/) | Agent Registry · Agent Gateway · IAP Unified Access Policy · Cloud Run (`--functional-type`) | one agent service, an egress route, one tool-level policy + binding, one invoker binding |
 
-Agent Gateway for Cloud Run is an early-access feature; the two gateway katas say what your project needs before you start.
+> [!IMPORTANT]
+> Agent Gateway for Cloud Run is an early-access feature; the two gateway katas say what your project needs before you start.
 
 ## 4 · Standards
 
