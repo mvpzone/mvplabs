@@ -159,7 +159,11 @@ These are the failures we actually hit while validating this kata.
 - **Only 403 means the gateway refused.** Any other status (404, 422, 5xx) means the request reached the destination and the
   destination answered.
 - **Why was this call allowed or refused?** Read the gateway's decision in the IAP audit log:
-  `gcloud logging read 'protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"' --freshness=15m --limit=20`
+
+  ```bash
+  gcloud logging read 'protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"' --freshness=15m --limit=20
+  ```
+
   Each entry names the principal, the destination as the gateway resolved it, the MCP method, and whether it was granted.
   `unsatisfied_access_levels` can appear on granted calls too; it is informational.
 - **The Console shows the agent's principal as "Unknown".** Display only; the rule still matches the agent identity.

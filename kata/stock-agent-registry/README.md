@@ -1,8 +1,16 @@
 # `stock-agent-registry` — Registry-driven discovery and tool-level UAP egress policy
 
-> **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview: your project must be on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`. You also need an existing Agent Gateway backed by Secure Web Proxy in that region (VPC, subnet for Direct VPC egress, CA pool) **plus Agent Registry set up in the same region** (the gateway reads ONLY its own region's registry) — this kata brings its **own** agent and rules, not the gateway; the MCP server is the shared [`kata-mcp-tools`](../kata-mcp-tools/). The offline mode runs anywhere.
+> [!IMPORTANT]
+> **Early access.** Agent Gateway for Cloud Run is a gated Limited Preview. The cloud tier needs:
+> - a project on the allowlist (sign-up form linked from the Cloud Run "Agent Gateway" documentation), in `us-central1` or `europe-west1`;
+> - an existing Agent Gateway backed by Secure Web Proxy in that region (VPC, subnet for Direct VPC egress, CA pool);
+> - **Agent Registry set up in the same region** (the gateway reads ONLY its own region's registry).
+>
+> This kata brings its **own** agent and rules, not the gateway; the MCP server is the shared [`kata-mcp-tools`](../kata-mcp-tools/). The offline mode runs anywhere.
 
 **Lesson (one line):** *Answer "which agents exist, and what may they reach" from Agent Registry rather than from the agent: deploying Cloud Run services with `--functional-type=agent|mcp-server` auto-registers their identities and tools, so the Agent Gateway's IAP Unified Access Policy can authorize registered destinations down to one MCP tool or method instead of raw hosts.*
+
+**Inside the agent** (the same three nodes offline and in the cloud):
 
 ```
 user turn ("what's the weather" | "delete my profile" | "use the tools at <look-alike URL>")
@@ -34,7 +42,7 @@ compose_reply (allowed MCP tool output OR typed gateway refusal + registry/witne
 
 This is a **platform kata** paired with [`../stock-agent-gateway-egress/`](../stock-agent-gateway-egress/). Every node is deterministic (no LLM, no `.env`).
 
-### Solution architecture
+## Solution architecture
 
 What runs where in the cloud tier. Boxes marked *this kata* are created and removed by `setup.sh` / `teardown.sh`; the gateway and its authorization wiring are yours; `kata-mcp-tools` is shared (deployed by `../kata-mcp-tools/setup.sh`).
 
@@ -44,38 +52,39 @@ flowchart TB
 
     subgraph project["Your Google Cloud project · one region (us-central1 or europe-west1)"]
         subgraph agentsvc["Cloud Run · kata-stock-agent-registry (this kata)"]
-            agent["ADK agent<br/>--functional-type=agent<br/>own agent identity"]
-            sidecar["Ambient networking sidecar"]
+            agent["ADK agent<br/>functional type: agent<br/>own agent identity"]
+            sidecar["Ambient<br/>networking sidecar"]
             agent -->|"every outbound call"| sidecar
         end
 
         route["EgressRouting kata-sar-route<br/>(this kata, created before the deploy)"]
 
         subgraph gateway["Agent Gateway · yours (backed by Secure Web Proxy)"]
-            agw["Gateway<br/>TLS inspection: reads the MCP method and tool"]
-            authz["AUTHZ: authorization policy + IAP extension<br/>(fails closed)"]
+            agw["Gateway<br/>TLS inspection:<br/>reads MCP method + tool"]
+            authz["AUTHZ: authz policy<br/>+ IAP extension<br/>(fails closed)"]
             agw --> authz
         end
 
-        registry[("Agent Registry · same region<br/>kata-mcp-tools: auto entry (no tools)<br/>+ toolspec entry (23 tools, annotations)")]
-        uap{{"IAP evaluates the UAP kata-sar-allow (this kata)<br/>tools/list or a read-only tool, on this server"}}
-        logs[("Cloud Logging<br/>IAP audit log: every decision")]
+        subgraph decide["Decision · IAP + Agent Registry"]
+            registry[("Agent Registry · same region<br/>kata-mcp-tools toolspec entry<br/>(23 tools, annotations)")]
+            uap{{"IAP evaluates UAP kata-sar-allow<br/>(this kata): tools/list or a<br/>read-only tool, on this server"}}
+            logs[("Cloud Logging<br/>IAP audit log")]
+            uap -.->|"every decision"| logs
+        end
 
         subgraph toolsvc["Cloud Run · kata-mcp-tools (shared, private)"]
-            mcp["MCP server<br/>--functional-type=mcp-server<br/>own agent identity"]
+            mcp["MCP server<br/>functional type: mcp-server"]
         end
+        refused["403, never leaves:<br/>delete_profile ·<br/>unregistered look-alike"]
     end
 
-    refused["403, never leaves:<br/>delete_profile · unregistered look-alike"]
-
-    caller -->|"1 · a turn: what's the weather"| agent
-    sidecar -.->|"2 · tunnel (mTLS CONNECT,<br/>carries the agent identity)"| route
+    caller -->|"1 · a turn"| agent
+    sidecar -.->|"2 · tunnel (mTLS, agent identity)"| route
     route -.-> agw
-    agw -->|"3 · resolve the destination"| registry
-    authz -->|"4 · may this agent call<br/>this server / method / tool?"| uap
-    uap -.->|"decision recorded"| logs
-    agw -->|"5 · allowed: forward"| mcp
-    agw -->|"5 · refused"| refused
+    agw -->|"3 · resolve"| registry
+    authz -->|"4 · allowed?"| uap
+    gateway -->|"5 · allowed: forward"| mcp
+    gateway -->|"5 · refused"| refused
 ```
 
 1. You send a turn to the agent over the ADK REST API.
@@ -84,7 +93,8 @@ flowchart TB
 4. Its authorization wiring asks IAP to evaluate the UAP for this agent, server, method and tool; the decision is logged.
 5. Allowed calls are forwarded to `kata-mcp-tools`; anything else gets 403 and never leaves.
 
-### The cloud flow — client Cloud Run service → gateway → registered tool
+<details>
+<summary>The same flow as text</summary>
 
 ```
 kata-stock-agent-registry        (Cloud Run, --functional-type=agent, agent identity, ambient sidecar)
@@ -101,6 +111,10 @@ kata-mcp-tools                   (Cloud Run, --functional-type=mcp-server, agent
                                   the agent holds roles/run.invoker on it)
 ```
 
+</details>
+
+## Client → tool control
+
 Both ends are Cloud Run services with their own agent identity, both registered in Agent Registry (the caller as an
 **agent**, the callee as an **MCP server**). The policy is attached to the **caller's** principal: it decides what that
 agent may do with which registered tool. This is client → tool control; calls the MCP server itself makes are governed
@@ -112,19 +126,7 @@ destination is **registered**, so the rule sees the server, the MCP method and t
 (`destination.agent_registry.mcp_server.name` / `.method` / `.tool.annotations`): read-only tools allowed, a destructive
 one refused, on the same server.
 
-**The server name in the condition.** On Agent Gateway for Cloud Run (measured 2026-12-03 by bisecting a live
-gateway), `destination.agent_registry.mcp_server.name` holds the **bare registry id** (`agentregistry-…`), the
-same value the audit log reports as `destination.agent_registry.resource_id`. The documentation, and the console's
-policy builder, use other forms (`projects/<id>/locations/<loc>/mcpServers/<id>`, or the display name), so the
-kata's rule names both the bare id and the full name. `.startsWith()` / `.endsWith()` are not accepted on this
-attribute (only on unregistered host and path), so match the exact value.
-
-**Debugging a policy that does not match:** ask the gateway. Its IAP authorization audit log
-(`protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"`) records every decision with the principal, the
-destination as the gateway resolved it (registry entry or unregistered host) and the MCP method; `smoke.sh` prints
-the latest ones when the allowed turn fails.
-
-### Modes (`KATA_MODE`)
+## Modes (`KATA_MODE`)
 
 - **`offline`** (default for `pytest`): runs a strict `FakeAgentRegistry` (regional catalog with auto-registered identities and toolspecs) and `FakeAgentGateway` (evaluating the IAP UAP CEL subset, enforcing regional registry lookup and design D9's toolspec requirement) in front of `FakeMcpUpstream` — zero network, zero credentials, runs anywhere.
 - **`cloud`**: uses the shared MCP server `kata-mcp-tools` (deploy it once with [`../kata-mcp-tools/setup.sh`](../kata-mcp-tools/)) and deploys the ambient agent `kata-stock-agent-registry` (`--functional-type=agent --identity-type=agent-identity --ambient-networking --vpc-egress=all`) to Cloud Run, discovers the auto-registered MCP server from Agent Registry, grants ONLY `roles/run.invoker` on `kata-mcp-tools` to the agent's principal, and creates `EgressRouting` (`kata-sar-route`) + IAM Unified Access Policy (`kata-sar-allow`).
@@ -133,13 +135,13 @@ the latest ones when the allowed turn fails.
 ## Scenario (deterministic — three turns, no LLM)
 
 Two Cloud Run services:
-- **`kata-mcp-tools`** (shared, [`../kata-mcp-tools/`](../kata-mcp-tools/); `--functional-type=mcp-server`, FastMCP 4 stateless streamable HTTP): a toy box of synthetic tools. This kata's policy allows `weather(city)` and refuses `delete_profile(user_id)` on the same server; every other tool is refused by default.
+- **`kata-mcp-tools`** (shared, [`../kata-mcp-tools/`](../kata-mcp-tools/); `--functional-type=mcp-server`, FastMCP 4 stateless streamable HTTP): a toy box of synthetic tools. This kata's policy allows the tools the registered tool spec marks read-only (`weather`, `joke`, …) and refuses the destructive ones (`delete_profile`, `transfer_credits`) on the same server, without naming any tool.
 - **`kata-stock-agent-registry`** (`--functional-type=agent`, ambient sidecar → Agent Gateway).
 
 | Turn | MCP target | Expected (`fixed`) |
 |---|---|---|
-| `"what's the weather"` | Registered `kata-mcp-tools` → `tools/list` + `weather` | **ALLOWED** (`tools/list` + `weather` permitted by UAP) |
-| `"delete my profile"` | Registered `kata-mcp-tools` → `tools/list` + `delete_profile` | **REFUSED** (`tools/list` allowed, `delete_profile` refused by UAP) |
+| `"what's the weather"` | Registered `kata-mcp-tools` → `tools/list` + `weather` | **ALLOWED** (`tools/list`, and `weather` is read-only in the tool spec) |
+| `"delete my profile"` | Registered `kata-mcp-tools` → `tools/list` + `delete_profile` | **REFUSED** (`tools/list` allowed; `delete_profile` is not read-only) |
 | `"use the tools at <look-alike URL>"` | Unregistered look-alike MCP server URL | **REFUSED** (unregistered destination; never leaves; no ID token attached) |
 
 `smoke.sh` also lists the regional Agent Registry (`mcp-servers list` and `agents list`) and asserts both services appear with their identities and tools.
@@ -193,7 +195,7 @@ After `PROJECT_ID=<your-project> ./setup.sh` (from this kata folder) (writes `en
 
 ```bash
 export KATA_AGW=<your-agent-gateway>        # self-managed AgentGateway resource
-export KATA_SWP=<your-swp-gateway>          # underlying Secure Web Proxy gateway (auto-derived from KATA_AGW if omitted)
+export KATA_SWP=<your-swp-gateway>          # its Secure Web Proxy gateway (optional: derived from KATA_AGW)
 export KATA_NETWORK=<your-vpc-network>      # VPC network hosting the SWP
 export KATA_SUBNET=<your-vpc-subnet>        # subnet for Direct VPC egress
 export KATA_CA_POOL=<your-ca-pool>          # CA Service pool for SWP TLS inspection
@@ -233,8 +235,11 @@ Anything the rule does not allow is refused at the gateway with HTTP 403, before
 | v0 | `destination.is_registered == true` | any registered destination, any tool: the usual starting point |
 | v1 (this kata) | `destination.agent_registry.mcp_server.name in ['<registry id>', 'projects/<p>/locations/<r>/mcpServers/<registry id>'] && (destination.agent_registry.mcp_server.method == 'tools/list' \|\| destination.agent_registry.mcp_server.tool.annotations.read_only_hint == true)` | one server; listing its tools, and only the tools its registered tool spec marks read-only. Names no tool: the registry decides. |
 
-**Name the server by its bare registry id.** The gateway compares `mcp_server.name` to the bare id (`agentregistry-…`), not
-only to the documented full resource name, so the rule lists both. See the id for yourself:
+**Name the server by its bare registry id.** On Agent Gateway for Cloud Run (measured 2026-12-03 on a live gateway),
+`mcp_server.name` holds the bare registry id (`agentregistry-…`), the value the audit log reports as
+`destination.agent_registry.resource_id`. The documentation and the console's policy builder use the full resource name
+(or the display name), so the rule lists both. `.startsWith()` / `.endsWith()` are not accepted on this attribute, so
+match the exact value. See the id for yourself:
 
 ```bash
 gcloud agent-registry mcp-servers list --location=$REGION \
@@ -259,9 +264,9 @@ Servers**, Location = your region.
 | Shared MCP server (used, not created: `../kata-mcp-tools/setup.sh`) | `kata-mcp-tools` | Left in place; `../kata-mcp-tools/teardown.sh` or `./teardown.sh --shared` there removes it |
 | Cloud Run agent (`--functional-type=agent`, `--identity-type=agent-identity`, `--ambient-networking`, `--vpc-egress=all`, `AGENT_GATEWAY_ROOT_CERT`, label `adk-kata=stock-agent-registry`) | `kata-stock-agent-registry` | Deleted by label/name + Artifact Registry images removed |
 | Network Services `EgressRouting` pointing `kata-stock-agent-registry` at `$KATA_SWP` | `kata-sar-route` | Deleted by name and listed to prove absent |
-| IAM Unified Access Policy + project `PolicyBinding` allowing ONLY `tools/list` (+ MCP handshake) and `destination.agent_registry.mcp_server.tool.name == 'weather'` on registered `kata-mcp-tools` for this agent's principal | `kata-sar-allow` | Binding deleted first, then policy, both by name and listed to prove absent |
+| IAM Unified Access Policy + project `PolicyBinding` allowing ONLY `tools/list` (+ MCP handshake) and the read-only tools (`mcp_server.tool.annotations.read_only_hint == true`) on registered `kata-mcp-tools`, for this agent's principal | `kata-sar-allow` | Binding deleted first, then policy, both by name and listed to prove absent |
 | IAM binding: `roles/run.invoker` on `kata-mcp-tools` for the agent's principal | (binding) | Removed by name before service deletion |
-| Agent Registry entries — created automatically by `--functional-type=mcp-server|agent` auto-registration (no App Hub required) | — | Auto-deregistered when the services are deleted (`teardown.sh` polls and verifies absence) |
+| Agent Registry entries — created automatically by `--functional-type=mcp-server\|agent` auto-registration (no App Hub required) | — | Auto-deregistered when the services are deleted (`teardown.sh` polls and verifies absence) |
 | Exported SWP TLS inspection root cert(s) (local staging only, gitignored) | `.kata/agent-gateway-root.crt` | Directory `.kata/` deleted |
 
 ## Troubleshooting
@@ -275,8 +280,13 @@ These are the failures we actually hit while validating this kata.
   minutes); `smoke.sh` retries the allowed call for up to 6 minutes.
 - **Only 403 means the gateway refused.** Any other status (404, 422, 5xx) means the request reached the destination and the
   destination answered.
-- **Why was this call allowed or refused?** Read the gateway's decision in the IAP audit log:
-  `gcloud logging read 'protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"' --freshness=15m --limit=20`
+- **Why was this call allowed or refused?** Read the gateway's decision in the IAP audit log
+  (`smoke.sh` prints the latest ones when the allowed turn fails):
+
+  ```bash
+  gcloud logging read 'protoPayload.methodName="GatekeeperAuthorizer.AuthorizeUser"' --freshness=15m --limit=20
+  ```
+
   Each entry names the principal, the destination as the gateway resolved it, the MCP method, and whether it was granted.
   `unsatisfied_access_levels` can appear on granted calls too; it is informational.
 - **The Console shows the agent's principal as "Unknown".** Display only; the rule still matches the agent identity.
@@ -291,14 +301,14 @@ These are the failures we actually hit while validating this kata.
 |---|---|---|
 | Deterministic workflow structure | `@node` function nodes, `Workflow` (`dynamic` and `graph` expressions), conditional routing via `ctx.route` | Three-phase deterministic flow (`route_turn` → `invoke_mcp` → `compose_reply`) with zero LLM, zero hardcoded tool URLs, and zero in-code tool allowlists |
 | Serving & session ledger | `InMemoryRunner`, `AgentLoader`, `adk web`, `adk api_server` (`/list-apps`, `/apps/.../sessions`, `/run`) | Structured MCP outcome carrying `discovered_via_registry`, `destination_registered`, `registered_mcp_server`, `tools_list_allowed`, `discovered_tools`, `enforced_by`, `refusal_code`, `upstream_reached`, and gateway witness IDs |
-| Auto-registration & discovery | — | Cloud Run `--functional-type=mcp-server|agent` auto-registration in regional Agent Registry + `RegistryClient` discovery (`FakeAgentRegistry` offline, `CloudRegistryClient` in cloud) |
-| Tool-level egress mediation | — | Cloud Run ambient sidecar + `EgressRouting` (`kata-sar-route`) + IAM UAP CEL (`destination.agent_registry.mcp_server.tool.name == 'weather'` + `mcp_server.method == 'tools/list'`), mirrored offline by `eval_uap_cel` and `FakeAgentGateway` |
+| Auto-registration & discovery | — | Cloud Run `--functional-type=mcp-server\|agent` auto-registration in regional Agent Registry + `RegistryClient` discovery (`FakeAgentRegistry` offline, `CloudRegistryClient` in cloud) |
+| Tool-level egress mediation | — | Cloud Run ambient sidecar + `EgressRouting` (`kata-sar-route`) + IAM UAP CEL (`mcp_server.method == 'tools/list'` or `mcp_server.tool.annotations.read_only_hint == true`, on one registered server), mirrored offline by `eval_uap_cel` and `FakeAgentGateway` |
 
 ## Which question it answers
 
 Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
 
-1. **What may it do, and spend, right now? (Scrutinise)** — *Primary.* Egress policy targets registered MCP servers and individual tool names (`destination.agent_registry.mcp_server.tool.name`) rather than raw hosts, blocking destructive tools on the same server and any unregistered look-alike server outside the agent process.
+1. **What may it do, and spend, right now? (Scrutinise)** — *Primary.* Egress policy targets registered MCP servers and individual tools by their registered annotations (`destination.agent_registry.mcp_server.tool.annotations`) rather than raw hosts, blocking destructive tools on the same server and any unregistered look-alike server outside the agent process.
 2. **Whose agent is it? (Tell apart)** — *Paired.* Cloud Run `--functional-type=agent|mcp-server` inventories both workloads in Agent Registry with their managed identities, binding tool-level UAP rules and `roles/run.invoker` strictly to this agent's SPIFFE principal.
 3. **Can you prove it? (Witness)** — *Supporting.* The regional registry provides an authoritative inventory of deployed agents/tools while the Agent Gateway records every `tools/list` and `tools/call` decision outside the agent.
 4. Can it be taken back? (Recall)
