@@ -7,6 +7,7 @@ it hosts itself.
 ## 1 · The kata stack — what you need to run the katas
 
 | Layer | Component | Notes |
+|---|---|---|
 | Runtime | Python 3.13 · [`uv`](https://docs.astral.sh/uv/) | one shared environment for every kata |
 | Agent framework | `google-adk[gcp] >= 2.15.1, < 3` | workflows (dynamic + graph), `InMemoryRunner`, `adk web`, `adk api_server` |
 | Crypto | `cryptography >= 44` | ES256 signing and verification for receipts, mandates, envelopes and manifests |
@@ -27,6 +28,7 @@ The katas teach the in-process half of each control. This half runs as managed i
 agent cannot reach it.
 
 | Control | Question | Why it is outside the app | Built with (Google Cloud) |
+|---|---|---|---|
 | Front-door identity admission (the user stops at hop one) | Whose agent? | needs an authenticating proxy and an identity provider | Identity-Aware Proxy · Cloud Run · identity provider |
 | Per-service workload identity, distinct from the user | Whose agent? | needs one cloud identity per service and trace propagation | IAM service accounts · Cloud Run |
 | Prompt and response content screening | What may it do? | a managed screen at the model boundary | Model Armor |
