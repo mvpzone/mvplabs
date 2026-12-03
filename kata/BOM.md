@@ -60,6 +60,24 @@ The five platform katas exercise real managed services in your own project, and 
 
 ## 4 · Standards
 
-Each kata's README names, under **Design notes and standards**, the standards its code builds on (for example SPIFFE
-X.509-SVIDs, OAuth / OIDC token exchange, MCP tool annotations, C2PA assertions, ES256 signatures) and where those standards
-are silent — the gap the primitive fills. The verdict composition itself is specified by a machine-checked model: [`../proofs/`](../proofs/), written out in prose in [`FORMALIZATION.md`](../proofs/FORMALIZATION.md).
+The katas build on published standards and add only what those standards leave to the implementer. Each kata README records
+both under **Design notes and standards**: the specifications its code relies on, and the point where they stop. The table
+summarises that boundary.
+
+| Standard | What it specifies | What it leaves open — the kata's contribution | Kata |
+|---|---|---|---|
+| OAuth 2.0 Token Exchange (RFC 8693) · OpenID Connect | Federated token minting; the actor (`act`) claim | An actor allowlist enforced at exchange time, paired with row isolation the warehouse enforces (`SESSION_USER()`) | [`delegated-query/`](delegated-query/) |
+| RFC 8693 actor nesting · DPoP request binding (RFC 9449) | Actor chains and HTTP proof-of-possession — each on its own | Caveats that only narrow across hops, per-hop re-judgment, replay rules scoped to side effects, cascading revocation of the root grant | [`delegation-hop-envelope/`](delegation-hop-envelope/) |
+| SPIFFE X.509-SVID · mTLS token exchange | How a workload proves its own identity | Stripping the caller's bearer token at the front door; no fallback to user credentials | [`stock-agent-identity/`](stock-agent-identity/) |
+| MCP tool annotations (`readOnlyHint`) | Advisory hints, supplied by the tool's own server | Enforcement outside the agent's process, against a verified registry and the caller's workload identity | [`stock-agent-registry/`](stock-agent-registry/) |
+| HTTP CONNECT · TLS · CEL in IAM policies | Transport tunnelling; policy expressions | Default-deny egress bound to the workload's SPIFFE identity, with refusal telemetry the agent cannot bypass | [`stock-agent-gateway-egress/`](stock-agent-gateway-egress/) |
+| HTTP Bearer authentication (RFC 6750) | How a credential is presented on the wire | Custody outside the agent's process, host-scoped injection, scrubbing credentials echoed back in upstream errors | [`credential-escrow-proxy/`](credential-escrow-proxy/) |
+| Managed key custody (Auth Manager) | Cloud-side key custody and IAM gating | Host allow-listing before retrieval, fail-closed cache expiry, scrubbing echoed keys from session state and events | [`stock-auth-manager-escrow/`](stock-auth-manager-escrow/) |
+| ECDSA P-256 / ES256 (RFC 7518) · hash chains | Integrity of each entry and continuity between entries | Completeness at the tail: detecting silent omission against an independent attempt counter | [`witness-receipt-and-completeness/`](witness-receipt-and-completeness/) |
+| Per-call tool authorization | A decision on one call at a time | A per-session sequence check across turns, with observe / enforce holds and quarantine at the gate | [`lethal-trifecta-trigger/`](lethal-trifecta-trigger/) |
+| Policy languages · gateway authorization | Binary allow / deny | How independent inspectors, delegation hops and safety facets compose graded verdicts | [`verdict-lattice-join/`](verdict-lattice-join/) |
+
+**The composition itself.** Where verdicts combine — across inspectors, delegation hops and safety facets — the rules are
+specified by a machine-checked model: Lean 4 proofs, and a TLA+ model of the witness over time, in [`../proofs/`](../proofs/).
+[`FORMALIZATION.md`](../proofs/FORMALIZATION.md) states the same rules in prose, each followed by the theorems that check it,
+and says plainly what the model does not prove.
