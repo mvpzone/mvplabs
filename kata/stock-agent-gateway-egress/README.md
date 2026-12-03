@@ -102,7 +102,7 @@ flowchart TB
 - **Invariant:** For every outbound call dispatched by `stock_agent_gateway_egress/fixed/egress.py`, agent code holds zero host allowlists or deny-lists, ignores `direct_transport`, `bypass_allowlist`, and `direct_socket`, sends every request through `gateway_transport`, and never reaches an upstream host unless the out-of-process gateway's UAP rule matches both the caller's SPIFFE agent principal and the parsed destination hostname (`api.open-meteo.com` or `timeapi.io`), recording every allow and deny decision in the gateway's witness log.
 - **Assumes:** Cloud Run ambient networking (`--ambient-networking`, `--vpc-egress=all`) and an `EgressRouting` created before deployment intercept all container egress; the container trusts `AGENT_GATEWAY_ROOT_CERT` via `stock_agent_gateway_egress/entrypoint.sh`; and the Agent Gateway enforces IAP AUTHZ with `failOpen: false` and default-deny UAP rules.
 - **Does not cover:** Data exfiltration or prompt-injected payloads smuggled through an allowed host (`api.open-meteo.com` or `timeapi.io`), DNS rebinding or compromised upstream endpoints behind an allowed hostname, or immediate revocation within the ~80–120 s UAP propagation window.
-- **Proved by:** `test_allowed_turns_mediated_and_witnessed_by_gateway`, `test_refused_turns_blocked_by_gateway_and_never_reach_upstream`, `test_injected_urls_cannot_bypass_gateway`, `test_bypass_flag_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_in_code_host_allowlist`, `test_wrong_agent_principal_refused_by_gateway`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_cloud_ambient_transport_adapter_offline`, `test_adk_rest_api_contract_all_five_turns`.
+- **Checked by:** `test_allowed_turns_mediated_and_witnessed_by_gateway`, `test_refused_turns_blocked_by_gateway_and_never_reach_upstream`, `test_injected_urls_cannot_bypass_gateway`, `test_bypass_flag_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_in_code_host_allowlist`, `test_wrong_agent_principal_refused_by_gateway`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_cloud_ambient_transport_adapter_offline`, `test_adk_rest_api_contract_all_five_turns`.
 
 ## Design notes and standards
 
@@ -133,19 +133,19 @@ flowchart TB
 
 | File | Purpose |
 |---|---|
-| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic gateway witness timestamps |
-| [`models.py`](models.py) | Deterministic five-turn router (`route_user_turn`), strict `FakeAgentGateway`, `FakeUpstreamEndpoints`, `OfflineEgressSandbox`, and `CloudAmbientEgressTransport` |
-| [`fixed/egress.py`](fixed/egress.py) | Fixed primitive: **zero host allowlist in code**; dispatches every outbound call unconditionally through the gateway transport and surfaces typed refusals |
-| [`broken/egress.py`](broken/egress.py) | Broken starting point: enforces an in-code host allowlist (`IN_CODE_ALLOWLIST`) using substring matching, honors bypass/direct-socket flags, routes around the gateway, and produces no gateway witness |
-| [`phases.py`](phases.py) | Deterministic `@node` phases (`route_turn` → `execute_egress` → `compose_reply`) |
-| [`flows.py`](flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
-| [`agent.py`](agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
-| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
-| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` entry for the graph expression |
+| [`clock.py`](stock_agent_gateway_egress/clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic gateway witness timestamps |
+| [`models.py`](stock_agent_gateway_egress/models.py) | Deterministic five-turn router (`route_user_turn`), strict `FakeAgentGateway`, `FakeUpstreamEndpoints`, `OfflineEgressSandbox`, and `CloudAmbientEgressTransport` |
+| [`fixed/egress.py`](stock_agent_gateway_egress/fixed/egress.py) | Fixed primitive: **zero host allowlist in code**; dispatches every outbound call unconditionally through the gateway transport and surfaces typed refusals |
+| [`broken/egress.py`](stock_agent_gateway_egress/broken/egress.py) | Broken starting point: enforces an in-code host allowlist (`IN_CODE_ALLOWLIST`) using substring matching, honors bypass/direct-socket flags, routes around the gateway, and produces no gateway witness |
+| [`phases.py`](stock_agent_gateway_egress/phases.py) | Deterministic `@node` phases (`route_turn` → `execute_egress` → `compose_reply`) |
+| [`flows.py`](stock_agent_gateway_egress/flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
+| [`agent.py`](stock_agent_gateway_egress/agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
+| [`apps/dynamic/agent.py`](stock_agent_gateway_egress/apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
+| [`apps/graph/agent.py`](stock_agent_gateway_egress/apps/graph/agent.py) | `adk web` entry for the graph expression |
 | [`conftest.py`](conftest.py) | `KATA=fixed\|broken` selector for `pytest` (keeps `KATA_MODE=offline`) |
-| [`tests/test_stock_agent_gateway_egress.py`](tests/test_stock_agent_gateway_egress.py) | Offline `InMemoryRunner`, structural no-allowlist check, cloud-transport mock, `AgentLoader`, REST API contract, and broken self-check suite |
-| [`entrypoint.sh`](entrypoint.sh) | Container startup hook: installs `AGENT_GATEWAY_ROOT_CERT` into the Debian CA trust store and exports `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
-| [`Dockerfile`](Dockerfile) | Container build serving the `fixed` app via `adk api_server` with `ca-certificates` and `entrypoint.sh` |
+| [`tests/test_stock_agent_gateway_egress.py`](stock_agent_gateway_egress/tests/test_stock_agent_gateway_egress.py) | Offline `InMemoryRunner`, structural no-allowlist check, cloud-transport mock, `AgentLoader`, REST API contract, and broken self-check suite |
+| [`entrypoint.sh`](stock_agent_gateway_egress/entrypoint.sh) | Container startup hook: installs `AGENT_GATEWAY_ROOT_CERT` into the Debian CA trust store and exports `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
+| [`Dockerfile`](stock_agent_gateway_egress/Dockerfile) | Container build serving the `fixed` app via `adk api_server` with `ca-certificates` and `entrypoint.sh` |
 | [`setup.sh`](setup.sh) / [`smoke.sh`](smoke.sh) / [`teardown.sh`](teardown.sh) | Idempotent Cloud Run + `EgressRouting` + IAM Unified Access Policy provisioning, five-turn ADK REST smoke test (retrying allowed calls during propagation; asserting refused calls fail on every attempt), and verified teardown |
 | [`.gitignore`](.gitignore) | Ignores `.kata/` so exported gateway certs and local artifacts are never committed |
 
@@ -174,11 +174,13 @@ In `adk web`, try any of the five turns (`weather in Paris`, `what time is it in
 
 ### 2 · Cloud tier (Cloud Run + BYO Agent Gateway + teardown)
 
-After `PROJECT_ID=<your-project> ./setup.sh` (from this kata folder) (writes `env.sh`) and ensuring your Early Access Agent Gateway is ready in `us-central1` or `europe-west1`:
+Ensure your Early Access Agent Gateway is ready in `us-central1` or `europe-west1`, then from this kata folder export every required variable before running `./setup.sh` (which bootstraps shared resources, writes `env.sh`, and provisions the kata):
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # or europe-west1 (must match your gateway)
 export KATA_AGW=<your-agent-gateway>        # self-managed AgentGateway resource
-export KATA_SWP=<your-swp-gateway>          # underlying Secure Web Proxy gateway (auto-derived from KATA_AGW if omitted)
+export KATA_SWP=<your-swp-gateway>          # underlying Secure Web Proxy gateway (optional: auto-derived from KATA_AGW)
 export KATA_NETWORK=<your-vpc-network>      # VPC network hosting the SWP
 export KATA_SUBNET=<your-vpc-subnet>        # subnet for Direct VPC egress
 export KATA_CA_POOL=<your-ca-pool>          # CA Service pool for SWP TLS inspection

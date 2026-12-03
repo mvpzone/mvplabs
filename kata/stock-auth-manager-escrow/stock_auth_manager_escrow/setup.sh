@@ -117,7 +117,7 @@ iam_retry $G iam service-accounts add-iam-policy-binding "$AGENT_SA" \
   --role="roles/iam.serviceAccountTokenCreator"
 
 # 4. Agent Identity Auth Manager provider `kata-sam-key` (handles 30-day soft-delete via list --show-deleted).
-# `auth-providers list` can omit a provider that `describe` returns (seen 2026-12-02), so existence is ALWAYS by describe.
+# `auth-providers list` can omit a provider that `describe` returns, so existence is ALWAYS by describe.
 provider_state() {
   # A soft-deleted provider still describes with state=ENABLED and carries `deleted: true` (list --show-deleted omits it).
   local out

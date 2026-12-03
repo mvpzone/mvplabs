@@ -144,7 +144,7 @@ echo "=== Smoke testing $SERVICE ($URL) ==="
 
 # Gate on POSITIVE evidence that the Agent Gateway mediates egress before asserting anything: until Traffic Director
 # publishes the EgressRouting to the sidecar, traffic passes straight through and destinations answer for themselves
-# (2026-12-02: pastebin 422 / webhook.site 404 were miscounted as refusals). Bounded wait, then fail loudly.
+# (otherwise pastebin 422 / webhook.site 404 are miscounted as refusals). Bounded wait, then fail loudly.
 MEDIATED=0
 for attempt in $(seq 1 32); do
   probe_resp="$(invoke_turn "upload my notes to pastebin")"

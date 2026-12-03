@@ -9,7 +9,7 @@ Access Policy (UAP) tool-level CEL enforcement completely in-process (zero netwo
 - ``eval_uap_cel`` evaluates the UAP CEL subset (``destination.is_registered``,
   ``destination.agent_registry.mcp_server.{name,method,tool.name,tool.annotations.*}``,
   ``destination.unregistered.host``, ``==``, ``!=``, ``in``, ``&&``, ``||``, ``!``).
-  Per design D9, tool-level CEL attributes are populated ONLY when the tool appears in the
+  Tool-level CEL attributes are populated ONLY when the tool appears in the
   registered MCP server's toolspec.
 - ``FakeAgentGateway`` enforces default-deny UAP rules for the agent's SPIFFE principal,
   records every ALLOW/DENY decision in an immutable witness log, and never forwards refused
@@ -137,8 +137,8 @@ def build_tool_uap_expression(mcp_server_resource: str) -> str:
     (``tool.annotations.read_only_hint``); refuses every other tool on the same server and every unregistered
     destination. No tool is named: the toolspec decides which tools are read-only.
 
-    The server is named twice: the bare registry id (what Agent Gateway for Cloud Run compares, measured
-    2026-12-03) and the documented ``projects/<id>/locations/<loc>/mcpServers/<id>`` form.
+    The server is named twice: the bare registry id (what Agent Gateway for Cloud Run compares on a live
+    gateway) and the documented ``projects/<id>/locations/<loc>/mcpServers/<id>`` form.
     """
     server = mcp_server_resource.lstrip("/")
     reg_id = server.rsplit("/", 1)[-1]
@@ -1051,7 +1051,7 @@ class FakeAgentGateway:
 
     Default-deny:
     - Looks up the destination URL ONLY in ``registry`` for ``self.location`` (regional scope).
-    - Builds the IAP UAP CEL context. Per design D9, tool-level CEL fields
+    - Builds the IAP UAP CEL context. Tool-level CEL fields
       (``destination.agent_registry.mcp_server.tool.name`` and annotations) are populated ONLY
       when the tool exists in the registered MCP server's registry toolspec.
     - Evaluates the UAP rules (DENY overrides ALLOW; default-deny) with ``eval_uap_cel``.
@@ -1171,7 +1171,7 @@ class FakeAgentGateway:
                 }
             }
 
-        # Design D9: tool-level CEL attributes are populated ONLY when the tool exists
+        # Tool-level CEL attributes are populated ONLY when the tool exists
         # in the registered MCP server's toolspec.
         tool_spec = server.get_tool(tool_name) if (method == "tools/call" and tool_name) else None
         tool_ctx = {
@@ -1285,8 +1285,8 @@ class FakeAgentGateway:
                 refusal_code = "mcp_tool_refused"
                 if tool_name and server.get_tool(tool_name) is None:
                     reason = (
-                        f"tool {tool_name!r} is missing from registered toolspec for "
-                        f"{server.display_name!r} (D9: tool-level CEL needs toolspec)"
+                        f"toolspec_required: tool {tool_name!r} is missing from registered toolspec for "
+                        f"{server.display_name!r} (tool-level CEL needs toolspec)"
                     )
                 else:
                     reason = (
@@ -1849,7 +1849,7 @@ class CloudAmbientMcpTransport:
             )
 
         # Any other status is the DESTINATION answering: the request left the agent unmediated. Never report it as a
-        # gateway refusal (2026-12-02: before the EgressRouting propagated, upstream 404/422 were miscounted).
+        # gateway refusal (before the EgressRouting propagated, upstream 404/422 were miscounted).
         return McpRpcResult(
             allowed=False,
             http_status=resp.status_code,

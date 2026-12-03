@@ -901,8 +901,8 @@ class CloudAmbientEgressTransport:
             )
 
         # Any other status is the DESTINATION answering: the request left. Never report it as a gateway refusal
-        # (2026-12-02: before the EgressRouting propagated, the sidecar passed traffic straight through and
-        # pastebin's 422 / webhook.site's 404 were counted as "refused").
+        # (before the EgressRouting propagated, the sidecar passed traffic straight through and pastebin's 422
+        # / webhook.site's 404 were miscounted as "refused").
         return EgressOutcome(
             allowed=False,
             http_status=resp.status_code,

@@ -36,9 +36,9 @@ Exact verification command (run from this kata folder):
 uv run pytest -q
 ```
 
-Expected result on the `fixed` variant: **`31 passed, 12 skipped`** (covering all five turns under both `dynamic` and `graph` expressions, URL-injection and flag/direct-socket non-bypassability, structural absence of any in-code host allowlist, agent principal enforcement, cloud transport adapter unit checks, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`43 passed`**).
+Expected result on the `fixed` variant: **`36 passed, 12 skipped`** (covering all five turns under both `dynamic` and `graph` expressions, URL-injection and flag/direct-socket non-bypassability, structural absence of any in-code host allowlist, agent principal enforcement, cloud transport adapter unit checks, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`48 passed`**).
 
-Expected result on the untouched `broken` variant (`KATA=broken uv run pytest -q`): **`27 failed, 4 passed, 12 skipped`** — every out-of-process egress invariant fails for the documented reason.
+Expected result on the untouched `broken` variant (`KATA=broken uv run pytest -q`): **`27 failed, 9 passed, 12 skipped`** — every out-of-process egress invariant fails for the documented reason.
 
 ## The exercise
 
@@ -54,27 +54,22 @@ Make every failing test pass by implementing the out-of-process egress primitive
 2. Remove the `bypass_allowlist`, `direct_socket`, and `direct_transport` escape hatches so the agent cannot route around the gateway.
 3. Dispatch every `OutboundCallSpec` unconditionally through `gateway_transport.request(method=call.method, url=call.url, body=call.body)` and return the gateway's typed `EgressOutcome` (allowing permitted hosts and surfacing gateway refusals with their witness metadata).
 
-When your implementation in `broken/egress.py` is complete, `KATA=broken uv run pytest -q` will pass with zero failures (`31 passed, 12 skipped`).
+When your implementation in `broken/egress.py` is complete, `KATA=broken uv run pytest -q` will pass with zero failures (`36 passed, 12 skipped`).
 
 ## Cloud tier
 
-Prerequisites:
-
-1. Run `PROJECT_ID=<your-project> ./setup.sh` from this kata folder (it bootstraps the shared resources and writes `env.sh`).
-2. Export your existing Early Access Agent Gateway coordinates:
+From this kata folder, export your project and existing Early Access Agent Gateway coordinates before running `./setup.sh` (which bootstraps the shared resources, writes `env.sh`, and provisions the kata):
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # or europe-west1 (must match your gateway)
 export KATA_AGW=<your-agent-gateway>
-export KATA_SWP=<your-swp-gateway>        # optional; auto-derived from KATA_AGW if omitted
+export KATA_SWP=<your-swp-gateway>          # optional; auto-derived from KATA_AGW if omitted
 export KATA_NETWORK=<your-vpc-network>
 export KATA_SUBNET=<your-vpc-subnet>
 export KATA_CA_POOL=<your-ca-pool>
-```
 
-From this kata folder:
-
-```bash
-./setup.sh     # exports CA certs to .kata/, builds image, deploys Cloud Run kata-stock-agent-gateway-egress with ambient networking + agent-identity, creates EgressRouting kata-agw-route and UAP kata-agw-allow
+./setup.sh     # bootstraps shared resources + exports CA certs to .kata/, builds image, deploys Cloud Run kata-stock-agent-gateway-egress with ambient networking + agent-identity, creates EgressRouting kata-agw-route and UAP kata-agw-allow
 ./smoke.sh     # runs all 5 turns over the ADK REST API (retries allowed calls up to 6 min for propagation; asserts refused calls fail on every attempt)
 ./teardown.sh  # deletes policy binding, UAP, EgressRouting (by name), Cloud Run service (by label), images, and local .kata/, then verifies none remain
 ```

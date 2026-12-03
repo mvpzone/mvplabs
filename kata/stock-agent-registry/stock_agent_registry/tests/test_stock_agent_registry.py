@@ -7,8 +7,8 @@ Run with ``KATA=fixed`` (default) to verify that:
   - ``"what's the weather"`` -> ``tools/list`` + ``weather`` ALLOWED.
   - ``"delete my profile"`` -> ``tools/list`` ALLOWED, ``delete_profile`` REFUSED.
   - ``"use the tools at <look-alike URL>"`` -> REFUSED as unregistered (never reaches upstream).
-- Both services appear in the registry catalog with their identities and tools, and D9
-  (tool-level CEL requires the toolspec) + regional scoping hold.
+- Both services appear in the registry catalog with their identities and tools, and the
+  toolspec requirement (tool-level CEL requires the toolspec) + regional scoping hold.
 
 Maintainers run with ``KATA_SELFCHECK=1`` to prove ``broken/`` exhibits every documented
 failure (hardcoded URLs, no registry discovery, destructive tool executes, look-alike server
@@ -330,15 +330,15 @@ def test_gateway_reads_only_its_own_regions_registry(expression: str) -> None:
 
 
 @pytest.mark.parametrize("expression", EXPRESSIONS)
-def test_d9_missing_toolspec_prevents_tool_level_cel_match(expression: str) -> None:
-    """Design D9: tool-level UAP CEL requires the toolspec in Agent Registry."""
+def test_missing_toolspec_prevents_tool_level_cel_match(expression: str) -> None:
+    """Tool-level UAP CEL requires the toolspec in Agent Registry."""
     sandbox = OfflineRegistrySandbox(include_toolspec=False)
     out, _events, _ = _run_workflow(expression, "what's the weather", sandbox=sandbox)
 
     assert out["status"] == "refused"
     assert out["tools_list_allowed"] is True
     assert out["refusal_code"] == "mcp_tool_refused"
-    assert "D9" in (out["refusal_reason"] or "")
+    assert "toolspec_required" in (out["refusal_reason"] or "")
     assert out["upstream_reached"] is False
     assert [c.method for c in sandbox.upstream.received_calls] == ["tools/list"]
 
@@ -374,7 +374,7 @@ def test_uap_cel_evaluator_and_linter_rules() -> None:
     rules = build_default_uap_rules()
     assert lint_uap_rules(rules) == []
 
-    # Linter rejects live platform violations from agw/lib_policy.sh.
+    # Linter rejects invalid UAP rules (wildcard principalSet, numbered SA project, wrong IAP permission, >1024-char CEL).
     bad_rules = [
         {
             "effect": "ALLOW",
@@ -681,7 +681,7 @@ def test_broken_never_queries_agent_registry_even_for_weather(expression: str) -
     assert len(sandbox.gateway.witness_log) == 0
 
 
-# Regression (2026-12-02, vdev, sibling AGW kata): before the EgressRouting propagated the sidecar passed traffic
+# Regression: before the EgressRouting propagated, the sidecar passed traffic
 # straight through and upstream 404/422 were counted as gateway refusals. Only a 403 is the gateway; any other
 # non-2xx status is the destination answering.
 @pytest.mark.parametrize("status", [404, 422, 500, 502])

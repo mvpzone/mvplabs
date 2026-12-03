@@ -477,7 +477,7 @@ def test_broken_local_refusal_produces_zero_gateway_witness(expression: str) -> 
     assert len(sandbox.gateway.witness_log) == 0
 
 
-# Regression (2026-12-02, vdev): before the EgressRouting propagated, the sidecar passed traffic straight through and
+# Regression: before the EgressRouting propagated, the sidecar passed traffic straight through and
 # pastebin's 422 / webhook.site's 404 were counted as gateway refusals. Only a 403 (or a dropped connection) is the
 # gateway; any other status is the destination answering, so the request LEFT.
 @pytest.mark.parametrize("status", [404, 422, 500, 502])

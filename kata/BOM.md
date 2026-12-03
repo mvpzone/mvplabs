@@ -8,7 +8,7 @@ it hosts itself.
 
 | Layer | Component | Notes |
 |---|---|---|
-| Runtime | Python 3.13 · [`uv`](https://docs.astral.sh/uv/) | one shared environment for every kata |
+| Runtime | Python 3.13 · [`uv`](https://docs.astral.sh/uv/) | each kata installs its own environment (`uv venv && uv pip install -e .`) |
 | Agent framework | `google-adk[gcp] >= 2.15.1, < 3` | workflows (dynamic + graph), `InMemoryRunner`, `adk web`, `adk api_server` |
 | Crypto | `cryptography >= 44` | ES256 signing and verification for receipts, mandates, envelopes and manifests |
 | Tests | `pytest >= 8` · `hypothesis >= 6` · `httpx >= 0.27` | offline tests; property tests; the ADK REST API in-process |
@@ -17,8 +17,8 @@ it hosts itself.
 | Shared MCP server (platform katas) | `fastmcp >= 4.2.3, < 5` · `mcp >= 2.3.0, < 3` | [`kata-mcp-tools/`](kata-mcp-tools/): a synthetic MCP server with a generated toolspec; a prerequisite, not a kata |
 | Formal model (optional) | Lean 4 `v4.34.1` via `elan` (core only, no Mathlib) · TLA+ (`tla2tools.jar`, Java) | the machine-checked model in [`../proofs/`](../proofs/) behind [`verdict-lattice-join/`](verdict-lattice-join/): `lake build`, then `sh tla/check.sh` |
 
-**Version policy.** Dependencies are declared as ranges in each kata's `pyproject.toml` and match the other
-agent projects they came from, so a behavioural difference is never explainable as a version difference. No lockfile is
+**Version policy.** Dependencies are declared as ranges in each kata's `pyproject.toml`, with versions pinned per kata
+so a behavioural difference is never explainable as a version difference. No lockfile is
 committed: a fresh checkout resolves the newest compatible versions, which is what a participant will meet. The Lean
 toolchain is pinned exactly (`lean-toolchain`), because a proof must re-check byte for byte.
 
@@ -35,7 +35,7 @@ agent cannot reach it.
 | Shared prompt-injection signal on tool output | What may it do? | a managed filter or hosted judge tuned on real traffic | Model Armor · a hosted judge model |
 | Out-of-process egress gate with receipts | What may it do? / Can you prove it? | network mediation the app cannot route around | VPC egress · an external gateway proxy |
 | Private cloud-API mediation | What may it do? | a sidecar intercepting private API traffic | Agent Gateway sidecar |
-| Execution and content containment (`SA-5`) | What may it do? | OS / container isolation outside the agent process | an isolated sandbox container service |
+| Execution and content containment | What may it do? | OS / container isolation outside the agent process | an isolated sandbox container service |
 | Build and workload provenance (built = deployed = running) | Can you prove it? | signed build attestations and admission control | Cloud Build · Artifact Registry · Binary Authorization |
 | Second, independent witness per hop | Can you prove it? | the receiver's record comes from private network origin, not the sender | VPC ingress · gateway logs |
 | Append-only witness ledgers, queried in plain language | Can you prove it? | an analytical store and a log sink the services cannot rewrite | BigQuery · Cloud Logging sinks · IAM separation |

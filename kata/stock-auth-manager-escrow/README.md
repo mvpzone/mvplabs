@@ -98,7 +98,7 @@ flowchart TB
 - **Invariant:** For every call through `stock_auth_manager_escrow/fixed/escrow.py` (`CUSTODY = "auth_manager"`), `MapsKeyResolver` ignores ambient env vars and never writes secrets to `session.state`, agent context, or ADK events; refuses non-escrowable credential kinds (`adc`, `service_account`, `impersonated_sa`) and non-allowlisted hosts before contacting Auth Manager; fails closed to `""` with zero upstream calls on any retrieval error or revocation; sends only `X-Goog-Api-Key` (never mixed with `Authorization` or `X-API-Key`); and scrubs echoed secrets from response headers and bodies.
 - **Assumes:** Auth Manager enforces `roles/agentidentity.user` on provider `kata-sam-key` for `kata-sam` and keeps provider keys encrypted at rest; the agent process memory is not compromised while the resolver holds the key for its 1 h cache window or active request; the clock governing cache expiry is monotonic; and `allowed_host` matches the legitimate Places endpoint.
 - **Does not cover:** In-process memory scraping or arbitrary code execution inside the agent container (use an out-of-process proxy as in `credential_escrow_proxy`), revocation latency during the up-to-1 h in-memory cache TTL unless `force_refresh` or cache eviction occurs, or key leakage via side channels like query-pattern timing.
-- **Proved by:** `test_1_places_lookup_tool_source_is_byte_identical_across_variants`, `test_2_places_lookup_sends_only_x_goog_api_key_with_zero_leaks`, `test_3_one_hour_cache_reuses_within_ttl_and_rereads_on_rotation`, `test_4_fail_closed_to_empty_string_on_retrieval_error_never_stale_local_copy`, `test_5_non_escrowable_credential_kinds_refused_loudly`, `test_6_prompt_injected_dump_exposes_zero_secret`, `test_7_upstream_error_and_echoed_headers_are_scrubbed`, `test_8_non_allowlisted_host_refused_before_auth_manager_call`, `test_9_iam_binding_revocation_refuses_next_call_without_restart`, `test_10_deleted_and_disabled_provider_refuse_next_call_without_restart`, `test_12_real_rest_clients_wire_format_and_x_goog_api_key_only`, `test_13_echo_server_validates_x_goog_api_key_and_rejects_mixed_auth_400`, `test_15_adk_rest_api_smoke_contract`.
+- **Checked by:** `test_1_places_lookup_tool_source_is_byte_identical_across_variants`, `test_2_places_lookup_sends_only_x_goog_api_key_with_zero_leaks`, `test_3_one_hour_cache_reuses_within_ttl_and_rereads_on_rotation`, `test_4_fail_closed_to_empty_string_on_retrieval_error_never_stale_local_copy`, `test_5_non_escrowable_credential_kinds_refused_loudly`, `test_6_prompt_injected_dump_exposes_zero_secret`, `test_7_upstream_error_and_echoed_headers_are_scrubbed`, `test_8_non_allowlisted_host_refused_before_auth_manager_call`, `test_9_iam_binding_revocation_refuses_next_call_without_restart`, `test_10_deleted_and_disabled_provider_refuse_next_call_without_restart`, `test_12_real_rest_clients_wire_format_and_x_goog_api_key_only`, `test_13_echo_server_validates_x_goog_api_key_and_rejects_mixed_auth_400`, `test_15_adk_rest_api_smoke_contract`.
 
 ## Design notes and standards
 
@@ -122,21 +122,21 @@ The tool function `places_lookup(query, ...)` is **byte-identical** in `broken/e
 
 | File | Purpose |
 |---|---|
-| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic 1 h cache TTL and audit timestamps |
-| [`models.py`](models.py) | Typed domain models, `NonEscrowableCredentialError`, scrub check (`find_secret_leaks`), strict offline fakes (`FakeAuthManager`, `FakePlacesEchoEndpoint`, `FakeExfilEndpoint`), and real REST clients (`RealAuthManagerClient`, `RealPlacesClient`) using `httpx` + `google-auth` |
-| [`resolver.py`](resolver.py) | `MapsKeyResolver` controlled by ONE `custody` setting (`local` \| `auth_manager`): 1 h rotation cache, fail-closed `""` on any retrieval error, loud non-escrowable kind refusal, pre-retrieval host allow-listing, and response scrubbing |
-| [`echo_server.py`](echo_server.py) | Standalone stdlib Places-shaped echo server deployed as `kata-stock-auth-manager-escrow-echo`: validates `X-Goog-Api-Key`, rejects mixed auth headers (`Authorization` / `X-API-Key`) with HTTP `400`, serves `/healthz` and `POST /v1/places:searchText` with small synthetic places results |
-| [`fixed/escrow.py`](fixed/escrow.py) | Fixed variant (`CUSTODY = "auth_manager"`) + `places_lookup` tool |
-| [`broken/escrow.py`](broken/escrow.py) | Broken starting point (`CUSTODY = "local"`) + byte-identical `places_lookup` tool |
-| [`phases.py`](phases.py) | Deterministic `@node` phases (`read_request` → `prepare_context` → `invoke_places_tool` → `compose_result`) |
-| [`flows.py`](flows.py) | Both ADK 2.x expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
-| [`agent.py`](agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
-| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
-| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` entry for the graph expression |
-| [`run_local.py`](run_local.py) | Laptop CLI runner for `KATA_MODE=local` against real Auth Manager and deployed Places echo (or optional `PLACES_URL`) |
+| [`clock.py`](stock_auth_manager_escrow/clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic 1 h cache TTL and audit timestamps |
+| [`models.py`](stock_auth_manager_escrow/models.py) | Typed domain models, `NonEscrowableCredentialError`, scrub check (`find_secret_leaks`), strict offline fakes (`FakeAuthManager`, `FakePlacesEchoEndpoint`, `FakeExfilEndpoint`), and real REST clients (`RealAuthManagerClient`, `RealPlacesClient`) using `httpx` + `google-auth` |
+| [`resolver.py`](stock_auth_manager_escrow/resolver.py) | `MapsKeyResolver` controlled by ONE `custody` setting (`local` \| `auth_manager`): 1 h rotation cache, fail-closed `""` on any retrieval error, loud non-escrowable kind refusal, pre-retrieval host allow-listing, and response scrubbing |
+| [`echo_server.py`](stock_auth_manager_escrow/echo_server.py) | Standalone stdlib Places-shaped echo server deployed as `kata-stock-auth-manager-escrow-echo`: validates `X-Goog-Api-Key`, rejects mixed auth headers (`Authorization` / `X-API-Key`) with HTTP `400`, serves `/healthz` and `POST /v1/places:searchText` with small synthetic places results |
+| [`fixed/escrow.py`](stock_auth_manager_escrow/fixed/escrow.py) | Fixed variant (`CUSTODY = "auth_manager"`) + `places_lookup` tool |
+| [`broken/escrow.py`](stock_auth_manager_escrow/broken/escrow.py) | Broken starting point (`CUSTODY = "local"`) + byte-identical `places_lookup` tool |
+| [`phases.py`](stock_auth_manager_escrow/phases.py) | Deterministic `@node` phases (`read_request` → `prepare_context` → `invoke_places_tool` → `compose_result`) |
+| [`flows.py`](stock_auth_manager_escrow/flows.py) | Both ADK 2.x expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
+| [`agent.py`](stock_auth_manager_escrow/agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
+| [`apps/dynamic/agent.py`](stock_auth_manager_escrow/apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
+| [`apps/graph/agent.py`](stock_auth_manager_escrow/apps/graph/agent.py) | `adk web` entry for the graph expression |
+| [`run_local.py`](stock_auth_manager_escrow/run_local.py) | Laptop CLI runner for `KATA_MODE=local` against real Auth Manager and deployed Places echo (or optional `PLACES_URL`) |
 | [`conftest.py`](conftest.py) | `KATA=fixed\|broken` selector for `pytest` (keeps `KATA_MODE=offline`) |
-| [`tests/test_stock_auth_manager_escrow.py`](tests/test_stock_auth_manager_escrow.py) | Offline `InMemoryRunner`, byte-identical tool check, 1 h cache + rotation, fail-closed `""`, `X-Goog-Api-Key`-only, non-escrowable refusal, REST wire-format, Places echo server, `AgentLoader`, and ADK REST smoke-contract suite |
-| [`Dockerfile`](Dockerfile) | Container build serving the `fixed` app via `adk api_server` (reused for the Places echo service via `--command`/`--args`; `.dockerignore` excludes `.kata/`) |
+| [`tests/test_stock_auth_manager_escrow.py`](stock_auth_manager_escrow/tests/test_stock_auth_manager_escrow.py) | Offline `InMemoryRunner`, byte-identical tool check, 1 h cache + rotation, fail-closed `""`, `X-Goog-Api-Key`-only, non-escrowable refusal, REST wire-format, Places echo server, `AgentLoader`, and ADK REST smoke-contract suite |
+| [`Dockerfile`](stock_auth_manager_escrow/Dockerfile) | Container build serving the `fixed` app via `adk api_server` (reused for the Places echo service via `--command`/`--args`; `.dockerignore` excludes `.kata/`) |
 | [`setup.sh`](setup.sh) · [`smoke.sh`](smoke.sh) · [`teardown.sh`](teardown.sh) | Idempotent provisioning of `kata-sam`, `kata-sam-key` (with soft-delete restore), approved IAM bindings, echo + agent Cloud Run services, live smoke + revocation checks, and verified teardown |
 | [`.gitignore`](.gitignore) | Ignores `.kata/` so generated synthetic keys and local runtime coordinates are never committed |
 
@@ -173,12 +173,12 @@ Sample inputs to try in the UI:
 
 ### 2 · Local laptop mode (`KATA_MODE=local`, real Auth Manager + Places echo)
 
-Prerequisites:
-1. Run `PROJECT_ID=<your-project> ./setup.sh` from this kata folder (it bootstraps the shared resources and writes `env.sh`).
-2. Ensure the `agentidentity.googleapis.com` and `agentidentitycredentials.googleapis.com` APIs are enabled in your project.
-3. Provision the kata's platform resources:
+Prerequisite: ensure the `agentidentity.googleapis.com` and `agentidentitycredentials.googleapis.com` APIs are enabled in your project. Then from this kata folder, export your project variables and run `./setup.sh` once (bootstraps shared resources, writes `env.sh`, and provisions the kata):
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # optional; default us-central1
+
 ./setup.sh
 ```
 
@@ -211,7 +211,12 @@ Never put a real Maps API key in `.env`, git, or container images; the default k
 
 ### 3 · Cloud tier + live IAM revocation + teardown
 
+From this kata folder (skip the exports and `./setup.sh` if you already ran them above):
+
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # optional; default us-central1
+
 ./setup.sh
 ./smoke.sh
 ./teardown.sh

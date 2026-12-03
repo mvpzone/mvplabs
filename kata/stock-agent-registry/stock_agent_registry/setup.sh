@@ -101,7 +101,7 @@ if [ -n "$ORG_ID" ]; then
   TRUST_DOMAIN="agents.global.org-${ORG_ID}.system.id.goog"
 else
   echo "no organization ancestor found for $PROJECT_ID — using project trust domain" >&2
-  TRUST_DOMAIN="agents.global.project-${PROJECT_NUMBER}.system.id.goog"
+  TRUST_DOMAIN="agents.global.proj-${PROJECT_NUMBER}.system.id.goog"
 fi
 
 AGENT_PRINCIPAL="principal://${TRUST_DOMAIN}/resources/run/projects/${PROJECT_NUMBER}/locations/${REGION}/services/${AGENT_SERVICE}"
@@ -224,7 +224,7 @@ $G run services add-iam-policy-binding "$TOOLS_SERVICE" \
   --role="roles/run.invoker"
 
 # 4b. EgressRouting FIRST (before the agent deploy): Traffic Director needs time to publish the route to the sidecar;
-#     until it does, the sidecar passes traffic straight through (seen 2026-12-02 in the AGW kata). Direct all outbound traffic from $AGENT_SERVICE through $KATA_SWP.
+#     until it does, the sidecar passes traffic straight through. Direct all outbound traffic from $AGENT_SERVICE through $KATA_SWP.
 GATEWAY_URI="//networkservices.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/gateways/${KATA_SWP}"
 WORKLOAD_URI="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/${AGENT_SERVICE}"
 
@@ -326,7 +326,7 @@ reg_id = mcp_resource.rsplit("/", 1)[-1]
 # The policy (v1): on THIS registered MCP server, tools/list plus every tool the registry's toolspec marks read-only;
 # everything else (delete_profile, transfer_credits, ...) is refused by default. No tool is named in the policy.
 #
-# Server name: measured on Agent Gateway for Cloud Run 2026-12-03 (bisect against the live gateway), the value the
+# Server name: measured on a live Agent Gateway for Cloud Run, the value the
 # gateway compares is the BARE registry id (agentregistry-...), the same value its audit log reports as
 # destination.agent_registry.resource_id; the docs (and a working Agent Engine rule) use the full
 # projects/<id>/locations/<loc>/mcpServers/<id>. Name both, so the rule holds on either.
@@ -355,7 +355,7 @@ rules = [
     }
 ]
 
-# Pre-check invariants matching agw/lib_policy.sh uap_lint.
+# Pre-check IAM UAP invariants: no wildcard principalSet://*, service accounts use projects/-, permission is egressViaIAP, and CEL expression is non-empty and <= 1024 chars.
 errs = []
 for idx, r in enumerate(rules, 1):
     for p in r.get("principals", []) + r.get("excludedPrincipals", []):

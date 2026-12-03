@@ -38,7 +38,7 @@ if [ -n "$PROJECT_NUMBER" ]; then
   if [ -n "$ORG_ID" ]; then
     TRUST_DOMAIN="agents.global.org-${ORG_ID}.system.id.goog"
   else
-    TRUST_DOMAIN="agents.global.project-${PROJECT_NUMBER}.system.id.goog"
+    TRUST_DOMAIN="agents.global.proj-${PROJECT_NUMBER}.system.id.goog"
   fi
   AGENT_PRINCIPAL="principal://${TRUST_DOMAIN}/resources/run/projects/${PROJECT_NUMBER}/locations/${REGION}/services/${AGENT_SERVICE}"
 fi

@@ -36,7 +36,7 @@ Exact verification command (run from this kata folder):
 uv run pytest -q
 ```
 
-Expected result on the `fixed` variant: **`39 passed, 6 skipped`** (covering all three turns under both `dynamic` and `graph` expressions, bypass non-escapability, structural absence of hardcoded URLs or tool allowlists, agent principal enforcement, regional registry scoping, design D9 toolspec requirement, UAP CEL evaluator/linter rules, cloud transport adapter unit checks, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`45 passed`**).
+Expected result on the `fixed` variant: **`39 passed, 6 skipped`** (covering all three turns under both `dynamic` and `graph` expressions, bypass non-escapability, structural absence of hardcoded URLs or tool allowlists, agent principal enforcement, regional registry scoping, the toolspec requirement, UAP CEL evaluator/linter rules, cloud transport adapter unit checks, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`45 passed`**).
 
 Expected result on the untouched `broken` variant (`KATA=broken uv run pytest -q`): **`23 failed, 16 passed, 6 skipped`** — every registry discovery and tool-level gateway invariant fails for the documented reason.
 
@@ -58,23 +58,19 @@ When your implementation in `broken/registry.py` is complete, `KATA=broken uv ru
 
 ## Cloud tier
 
-Prerequisites:
-
-1. Run `PROJECT_ID=<your-project> ./setup.sh` from this kata folder (it bootstraps the shared resources and writes `env.sh`), then `../kata-mcp-tools/setup.sh` to deploy the shared MCP server.
-2. Ensure Agent Registry is set up in the same region as your Early Access Agent Gateway, and export your gateway coordinates:
+Ensure Agent Registry is set up in the same region as your Early Access Agent Gateway, then from this kata folder export every required variable, deploy the shared `kata-mcp-tools` server first, and run this kata:
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # or europe-west1 (must match your gateway and Agent Registry)
 export KATA_AGW=<your-agent-gateway>
-export KATA_SWP=<your-swp-gateway>        # optional; auto-derived from KATA_AGW if omitted
+export KATA_SWP=<your-swp-gateway>          # optional; auto-derived from KATA_AGW if omitted
 export KATA_NETWORK=<your-vpc-network>
 export KATA_SUBNET=<your-vpc-subnet>
 export KATA_CA_POOL=<your-ca-pool>
-```
 
-From this kata folder:
-
-```bash
-./setup.sh     # exports CA certs to .kata/, requires the shared kata-mcp-tools (run ../kata-mcp-tools/setup.sh first), discovers its Agent Registry entry, grants roles/run.invoker, builds/deploys kata-stock-agent-registry (--functional-type=agent, ambient networking + agent-identity), creates EgressRouting kata-sar-route and UAP kata-sar-allow
+../kata-mcp-tools/setup.sh                  # prerequisite: deploy and register the shared MCP server
+./setup.sh     # bootstraps shared resources + exports CA certs to .kata/, discovers kata-mcp-tools in Agent Registry, grants roles/run.invoker, builds/deploys kata-stock-agent-registry (--functional-type=agent, ambient networking + agent-identity), creates EgressRouting kata-sar-route and UAP kata-sar-allow
 ./smoke.sh     # verifies both services in Agent Registry (identity + tools) and runs all 3 turns over the ADK REST API (retries allowed turn up to 6 min for propagation; asserts refused turns fail on every attempt)
 ./teardown.sh  # deletes policy binding, UAP, EgressRouting, run.invoker binding on kata-mcp-tools (by name), the agent Cloud Run service, Artifact Registry images, and local .kata/, then verifies all resources and Agent Registry entries are gone
 ```

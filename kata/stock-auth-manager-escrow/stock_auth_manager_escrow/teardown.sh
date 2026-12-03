@@ -66,7 +66,7 @@ if [ -n "$existing_images" ]; then
 fi
 
 # 3. Remove provider IAM binding and delete active Auth Manager provider `kata-sam-key` BY NAME.
-# `auth-providers list` can omit a provider that `describe` returns (seen 2026-12-02), so existence is ALWAYS by describe.
+# `auth-providers list` can omit a provider that `describe` returns, so existence is ALWAYS by describe.
 provider_state() {
   # A soft-deleted provider still describes with state=ENABLED and carries `deleted: true` (list --show-deleted omits it).
   local out

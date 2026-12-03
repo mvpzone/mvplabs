@@ -49,7 +49,7 @@ The identity type is immutable: to change it, run `./teardown.sh` and deploy aga
 
 1. **Auto-registered by Cloud Run** (`--functional-type=mcp-server`): carries the server's runtime identity, but
    **no tools**. The registry cannot crawl a private server.
-2. **Regional entry `kata-mcp-tools`**, registered by `setup.sh` with [`toolspec.json`](toolspec.json): carries
+2. **Regional entry `kata-mcp-tools`**, registered by `setup.sh` with [`toolspec.json`](kata_mcp_tools/toolspec.json): carries
    every tool, with `readOnlyHint` / `destructiveHint` annotations and an IAP policy hint (`transfer_credits` always
    needs a human). Agent Gateway tool-level policy (`destination.agent_registry.mcp_server.tool.*`) only sees
    tools that are in a registered tool spec, so a gateway kata points its policy at this entry.

@@ -98,7 +98,7 @@ flowchart TB
 - **Invariant:** For every query turn handled by `delegated_query/fixed/delegation.py`, `obtain_query_credential` exchanges a signed user OIDC JWT at STS and fails closed with zero BigQuery calls on any signature, audience, expiry, or actor-condition rejection; `build_orders_query` binds any user filter as a named `@asker` parameter rather than string interpolation; and BigQuery executes solely under the short-lived federated user principal so row-level security on `SESSION_USER()` never returns another user's rows even when `WHERE` is dropped or `filter_user` is spoofed.
 - **Assumes:** The upstream IdP accurately authenticates the end user and protects its ES256 signing key; the WIF provider holds the authentic JWKS and enforces the actor attribute condition; the BigQuery table has active row access policies matching normalized `SESSION_USER()` subjects; the agent's own runtime service account holds zero BigQuery data roles; and the clock checking JWT expiry is monotonic.
 - **Does not cover:** The token exchange itself does not authenticate the calling agent (no RFC 8693 `actor_token` or client authentication); the allowlist binds the token's `azp`, and the cloud setup's pool condition checks `azp` only, while the offline fake also checks `act.sub`. Also not covered: revoking an already-minted federated STS access token before its expiry (`expires_in`), preventing a compromised allowlisted actor from exfiltrating rows belonging to a user whose valid JWT it holds, column-level masking/aggregation inference across authorized rows, or multi-hop delegation beyond a single actor claim (`azp`/`act`).
-- **Proved by:** `test_1_user_a_sees_only_user_a_rows_via_federated_principal`, `test_2_user_b_sees_only_user_b_rows_no_cross_tenant_leak`, `test_3_dropped_filter_and_client_spoof_still_isolated_by_rls`, `test_4_unlisted_actor_refused_at_sts_exchange`, `test_5_forged_signature_wrong_audience_and_expired_jwt_refused`, `test_6_user_without_rls_policy_grant_gets_zero_rows`, `test_8_es256_jwt_jwks_and_rls_subject_normalization`, `test_10_adk_rest_api_smoke_contract`.
+- **Checked by:** `test_1_user_a_sees_only_user_a_rows_via_federated_principal`, `test_2_user_b_sees_only_user_b_rows_no_cross_tenant_leak`, `test_3_dropped_filter_and_client_spoof_still_isolated_by_rls`, `test_4_unlisted_actor_refused_at_sts_exchange`, `test_5_forged_signature_wrong_audience_and_expired_jwt_refused`, `test_6_user_without_rls_policy_grant_gets_zero_rows`, `test_8_es256_jwt_jwks_and_rls_subject_normalization`, `test_10_adk_rest_api_smoke_contract`.
 
 ## Design notes and standards
 
@@ -112,21 +112,21 @@ flowchart TB
 
 | File | Purpose |
 |---|---|
-| [`models.py`](models.py) | Typed models (`DelegatedQueryConfig`, `QueryTurnRequest`, `ExchangeResult`, `QueryResult`, `OrderRow`, `RowAccessPolicy`) and `SESSION_USER()` subject normalization helpers |
-| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic JWT expiry tests |
-| [`idp.py`](idp.py) | Pure-`cryptography` RFC 7515 ES256 JWT signer/verifier and RFC 7517 JWKS exporter (`KataIdP`), plus CLI (`init` / `mint`) for `.kata/` keys |
-| [`clients.py`](clients.py) | Strict offline fakes (`FakeSTSClient`, `FakeBigQueryClient`) and real REST clients (`RealSTSClient`, `RealBigQueryClient`) |
-| [`broken/delegation.py`](broken/delegation.py) | Broken variant: skips STS, queries under a broad agent identity, and interpolates client-supplied `user_id` into SQL (or omits `WHERE`) |
-| [`fixed/delegation.py`](fixed/delegation.py) | Fixed variant: exchanges a user OIDC JWT at STS for a per-invocation federated token, binds `@asker` as a named query parameter, and relies on BigQuery RLS |
-| [`phases.py`](phases.py) | Deterministic `@node` phases (`read_request` → `exchange_token` → `run_query` → `compose_result`) keeping raw tokens out of ADK events |
-| [`flows.py`](flows.py) | Both ADK 2.x expressions (`dynamic_app` and `graph_app`) |
-| [`agent.py`](agent.py) | Top-level ADK app entry (`delegated_query`) |
-| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` / `adk api_server` entry for the dynamic expression |
-| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` / `adk api_server` entry for the graph expression |
-| [`run_local.py`](run_local.py) · [`run_local.sh`](run_local.sh) | Laptop runner exercising all five assertions in `KATA_MODE=local` against real STS + BigQuery |
+| [`models.py`](delegated_query/models.py) | Typed models (`DelegatedQueryConfig`, `QueryTurnRequest`, `ExchangeResult`, `QueryResult`, `OrderRow`, `RowAccessPolicy`) and `SESSION_USER()` subject normalization helpers |
+| [`clock.py`](delegated_query/clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic JWT expiry tests |
+| [`idp.py`](delegated_query/idp.py) | Pure-`cryptography` RFC 7515 ES256 JWT signer/verifier and RFC 7517 JWKS exporter (`KataIdP`), plus CLI (`init` / `mint`) for `.kata/` keys |
+| [`clients.py`](delegated_query/clients.py) | Strict offline fakes (`FakeSTSClient`, `FakeBigQueryClient`) and real REST clients (`RealSTSClient`, `RealBigQueryClient`) |
+| [`broken/delegation.py`](delegated_query/broken/delegation.py) | Broken variant: skips STS, queries under a broad agent identity, and interpolates client-supplied `user_id` into SQL (or omits `WHERE`) |
+| [`fixed/delegation.py`](delegated_query/fixed/delegation.py) | Fixed variant: exchanges a user OIDC JWT at STS for a per-invocation federated token, binds `@asker` as a named query parameter, and relies on BigQuery RLS |
+| [`phases.py`](delegated_query/phases.py) | Deterministic `@node` phases (`read_request` → `exchange_token` → `run_query` → `compose_result`) keeping raw tokens out of ADK events |
+| [`flows.py`](delegated_query/flows.py) | Both ADK 2.x expressions (`dynamic_app` and `graph_app`) |
+| [`agent.py`](delegated_query/agent.py) | Top-level ADK app entry (`delegated_query`) |
+| [`apps/dynamic/agent.py`](delegated_query/apps/dynamic/agent.py) | `adk web` / `adk api_server` entry for the dynamic expression |
+| [`apps/graph/agent.py`](delegated_query/apps/graph/agent.py) | `adk web` / `adk api_server` entry for the graph expression |
+| [`run_local.py`](delegated_query/run_local.py) · [`run_local.sh`](delegated_query/run_local.sh) | Laptop runner exercising all five assertions in `KATA_MODE=local` against real STS + BigQuery |
 | [`conftest.py`](conftest.py) | `KATA=fixed\|broken` variant selector (defaults `KATA_MODE=offline` for pytest) |
-| [`tests/test_delegated_query.py`](tests/test_delegated_query.py) | Offline `InMemoryRunner` tests (both expressions, broken self-check, RFC 7515 ES256 conformance, `AgentLoader`, and REST smoke contract) |
-| [`Dockerfile`](Dockerfile) | Container image running the fixed ADK API server (`KATA_MODE=cloud`, `memory://` storage, zero private keys) |
+| [`tests/test_delegated_query.py`](delegated_query/tests/test_delegated_query.py) | Offline `InMemoryRunner` tests (both expressions, broken self-check, RFC 7515 ES256 conformance, `AgentLoader`, and REST smoke contract) |
+| [`Dockerfile`](delegated_query/Dockerfile) | Container image running the fixed ADK API server (`KATA_MODE=cloud`, `memory://` storage, zero private keys) |
 | [`setup.sh`](setup.sh) · [`smoke.sh`](smoke.sh) · [`teardown.sh`](teardown.sh) | Provision WIF pool/provider, BigQuery dataset/table/RLS, approved IAM bindings, and Cloud Run service; verify over REST; tear everything down cleanly |
 
 ## Run it

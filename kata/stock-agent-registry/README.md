@@ -120,7 +120,7 @@ kata-mcp-tools                   (Cloud Run, --functional-type=mcp-server, agent
 - **Invariant:** For every turn processed by `stock_agent_registry/fixed/registry.py`, the agent contains zero hardcoded tool URLs or tool allowlists, resolves named servers solely through `registry_client`, sends every `tools/list` and `tools/call` through `gateway_transport`, and never reaches an upstream unless the gateway's UAP CEL policy matches the caller's SPIFFE principal, the regional registry's MCP server entry, and either `tools/list` or a tool whose registered toolspec marks `read_only_hint == true`.
 - **Assumes:** Cloud Run ambient networking with `--vpc-egress=all` and an `EgressRouting` created before deploy intercepts all outbound sockets; the Agent Gateway terminates and inspects TLS with a CA trusted by the container and enforces IAP AUTHZ with `failOpen: false`; and the regional Agent Registry entry carries an accurate `toolspec.json` with verified `readOnlyHint` annotations.
 - **Does not cover:** Calls initiated by the MCP server itself (unless it also runs behind the gateway), semantic abuse or data exfiltration inside an allowed read-only tool's arguments or response body, compromised registry entries that mislabel destructive tools as read-only, or immediate revocation within the ~80–120 s UAP propagation window.
-- **Proved by:** `test_v1_policy_is_read_only_by_annotation_and_names_no_tool`, `test_weather_discovers_via_registry_and_allows_tools_list_plus_weather`, `test_delete_profile_allows_tools_list_but_refuses_delete_profile`, `test_unregistered_lookalike_server_refused_by_gateway`, `test_bypass_flags_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_hardcoded_urls_or_tool_allowlists`, `test_wrong_agent_principal_refused_by_gateway`, `test_gateway_reads_only_its_own_regions_registry`, `test_d9_missing_toolspec_prevents_tool_level_cel_match`, `test_uap_cel_evaluator_and_linter_rules`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_adk_rest_api_contract_all_three_turns`.
+- **Checked by:** `test_v1_policy_is_read_only_by_annotation_and_names_no_tool`, `test_weather_discovers_via_registry_and_allows_tools_list_plus_weather`, `test_delete_profile_allows_tools_list_but_refuses_delete_profile`, `test_unregistered_lookalike_server_refused_by_gateway`, `test_bypass_flags_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_hardcoded_urls_or_tool_allowlists`, `test_wrong_agent_principal_refused_by_gateway`, `test_gateway_reads_only_its_own_regions_registry`, `test_missing_toolspec_prevents_tool_level_cel_match`, `test_uap_cel_evaluator_and_linter_rules`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_adk_rest_api_contract_all_three_turns`.
 
 ## Design notes and standards
 
@@ -146,7 +146,7 @@ one refused, on the same server.
 
 ## Modes (`KATA_MODE`)
 
-- **`offline`** (default for `pytest`): runs a strict `FakeAgentRegistry` (regional catalog with auto-registered identities and toolspecs) and `FakeAgentGateway` (evaluating the IAP UAP CEL subset, enforcing regional registry lookup and design D9's toolspec requirement) in front of `FakeMcpUpstream` — zero network, zero credentials, runs anywhere.
+- **`offline`** (default for `pytest`): runs a strict `FakeAgentRegistry` (regional catalog with auto-registered identities and toolspecs) and `FakeAgentGateway` (evaluating the IAP UAP CEL subset, enforcing regional registry lookup and the toolspec requirement) in front of `FakeMcpUpstream` — zero network, zero credentials, runs anywhere.
 - **`cloud`**: uses the shared MCP server `kata-mcp-tools` (deploy it once with [`../kata-mcp-tools/setup.sh`](../kata-mcp-tools/)) and deploys the ambient agent `kata-stock-agent-registry` (`--functional-type=agent --identity-type=agent-identity --ambient-networking --vpc-egress=all`) to Cloud Run, discovers the auto-registered MCP server from Agent Registry, grants ONLY `roles/run.invoker` on `kata-mcp-tools` to the agent's principal, and creates `EgressRouting` (`kata-sar-route`) + IAM Unified Access Policy (`kata-sar-allow`).
 - **No `local` mode:** the Cloud Run ambient networking sidecar exists only on Cloud Run, so this kata intentionally has no `KATA_MODE=local`.
 
@@ -168,19 +168,19 @@ Two Cloud Run services:
 
 | File | Purpose |
 |---|---|
-| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic witness timestamps |
-| [`models.py`](models.py) | Deterministic 3-turn router (`route_user_turn`), `FakeAgentRegistry`, UAP CEL subset evaluator + linter (`eval_uap_cel`, `lint_uap_rules`), `FakeAgentGateway`, `FakeMcpUpstream`, `OfflineRegistrySandbox`, `CloudRegistryClient`, and `CloudAmbientMcpTransport` |
-| [`fixed/registry.py`](fixed/registry.py) | Fixed primitive: **zero hardcoded tool URLs or tool allowlists**; discovers the MCP server via `registry_client` and dispatches every `tools/list` / `tools/call` strictly through `gateway_transport` |
-| [`broken/registry.py`](broken/registry.py) | Broken starting point: keeps an in-code `IN_CODE_TOOL_URLS` map, never queries Agent Registry, trusts look-alike URLs, and calls `direct_transport` bypassing the gateway |
-| [`phases.py`](phases.py) | Deterministic `@node` phases (`route_turn` → `invoke_mcp` → `compose_reply`) |
-| [`flows.py`](flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
-| [`agent.py`](agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
-| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
-| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` entry for the graph expression |
+| [`clock.py`](stock_agent_registry/clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic witness timestamps |
+| [`models.py`](stock_agent_registry/models.py) | Deterministic 3-turn router (`route_user_turn`), `FakeAgentRegistry`, UAP CEL subset evaluator + linter (`eval_uap_cel`, `lint_uap_rules`), `FakeAgentGateway`, `FakeMcpUpstream`, `OfflineRegistrySandbox`, `CloudRegistryClient`, and `CloudAmbientMcpTransport` |
+| [`fixed/registry.py`](stock_agent_registry/fixed/registry.py) | Fixed primitive: **zero hardcoded tool URLs or tool allowlists**; discovers the MCP server via `registry_client` and dispatches every `tools/list` / `tools/call` strictly through `gateway_transport` |
+| [`broken/registry.py`](stock_agent_registry/broken/registry.py) | Broken starting point: keeps an in-code `IN_CODE_TOOL_URLS` map, never queries Agent Registry, trusts look-alike URLs, and calls `direct_transport` bypassing the gateway |
+| [`phases.py`](stock_agent_registry/phases.py) | Deterministic `@node` phases (`route_turn` → `invoke_mcp` → `compose_reply`) |
+| [`flows.py`](stock_agent_registry/flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
+| [`agent.py`](stock_agent_registry/agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
+| [`apps/dynamic/agent.py`](stock_agent_registry/apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
+| [`apps/graph/agent.py`](stock_agent_registry/apps/graph/agent.py) | `adk web` entry for the graph expression |
 | [`conftest.py`](conftest.py) | `KATA=fixed\|broken` selector for `pytest` (keeps `KATA_MODE=offline`) |
-| [`tests/test_stock_agent_registry.py`](tests/test_stock_agent_registry.py) | Offline `InMemoryRunner`, structural no-URL/no-allowlist check, regional registry scoping, design D9 toolspec test, CEL evaluator/linter tests, cloud adapter mock, `AgentLoader`, REST API contract, and broken self-check suite |
-| [`entrypoint.sh`](entrypoint.sh) | Container startup hook installing `AGENT_GATEWAY_ROOT_CERT` into the Debian CA trust store and exporting `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
-| [`Dockerfile`](Dockerfile) | Agent container serving the `fixed` app via `adk api_server` with `ca-certificates` and `entrypoint.sh` |
+| [`tests/test_stock_agent_registry.py`](stock_agent_registry/tests/test_stock_agent_registry.py) | Offline `InMemoryRunner`, structural no-URL/no-allowlist check, regional registry scoping, missing-toolspec test, CEL evaluator/linter tests, cloud adapter mock, `AgentLoader`, REST API contract, and broken self-check suite |
+| [`entrypoint.sh`](stock_agent_registry/entrypoint.sh) | Container startup hook installing `AGENT_GATEWAY_ROOT_CERT` into the Debian CA trust store and exporting `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
+| [`Dockerfile`](stock_agent_registry/Dockerfile) | Agent container serving the `fixed` app via `adk api_server` with `ca-certificates` and `entrypoint.sh` |
 | [`setup.sh`](setup.sh) / [`smoke.sh`](smoke.sh) / [`teardown.sh`](teardown.sh) | Idempotent Cloud Run agent (`kata-stock-agent-registry`, using the shared `kata-mcp-tools`), `roles/run.invoker`, `EgressRouting`, and tool-level UAP provisioning; registry inventory + 3-turn ADK REST smoke test; and verified teardown (including registry auto-deregistration) |
 | [`.gitignore`](.gitignore) | Ignores `.kata/` so exported gateway certs and local artifacts are never committed |
 
@@ -209,15 +209,18 @@ In `adk web`, try all three turns (`what's the weather`, `delete my profile`, `u
 
 ### 2 · Cloud tier (Cloud Run + Agent Registry + BYO Agent Gateway + teardown)
 
-After `PROJECT_ID=<your-project> ./setup.sh` (from this kata folder) (writes `env.sh`) and ensuring your Early Access Agent Gateway and Agent Registry are ready in the same region (`us-central1` or `europe-west1`):
+Ensure your Early Access Agent Gateway and Agent Registry are ready in the same region (`us-central1` or `europe-west1`), then from this kata folder export every required variable, deploy the shared `kata-mcp-tools` server first, and run this kata (`./setup.sh` bootstraps shared resources, writes `env.sh`, and provisions the kata):
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # or europe-west1 (must match your gateway and Agent Registry)
 export KATA_AGW=<your-agent-gateway>        # self-managed AgentGateway resource
 export KATA_SWP=<your-swp-gateway>          # its Secure Web Proxy gateway (optional: derived from KATA_AGW)
 export KATA_NETWORK=<your-vpc-network>      # VPC network hosting the SWP
 export KATA_SUBNET=<your-vpc-subnet>        # subnet for Direct VPC egress
 export KATA_CA_POOL=<your-ca-pool>          # CA Service pool for SWP TLS inspection
 
+../kata-mcp-tools/setup.sh                  # prerequisite: deploy and register the shared MCP server
 ./setup.sh
 ./smoke.sh
 ./teardown.sh
@@ -253,7 +256,7 @@ Anything the rule does not allow is refused at the gateway with HTTP 403, before
 | v0 | `destination.is_registered == true` | any registered destination, any tool: the usual starting point |
 | v1 (this kata) | `destination.agent_registry.mcp_server.name in ['<registry id>', 'projects/<p>/locations/<r>/mcpServers/<registry id>'] && (destination.agent_registry.mcp_server.method == 'tools/list' \|\| destination.agent_registry.mcp_server.tool.annotations.read_only_hint == true)` | one server; listing its tools, and only the tools its registered tool spec marks read-only. Names no tool: the registry decides. |
 
-**Name the server by its bare registry id.** On Agent Gateway for Cloud Run (measured 2026-12-03 on a live gateway),
+**Name the server by its bare registry id.** On Agent Gateway for Cloud Run (measured on a live gateway),
 `mcp_server.name` holds the bare registry id (`agentregistry-…`), the value the audit log reports as
 `destination.agent_registry.resource_id`. The documentation and the console's policy builder use the full resource name
 (or the display name), so the rule lists both. `.startsWith()` / `.endsWith()` are not accepted on this attribute, so

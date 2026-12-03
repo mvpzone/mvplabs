@@ -132,7 +132,7 @@ pathlib.Path(sys.argv[2]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
 # 3a. EgressRouting FIRST (before the deploy): Traffic Director needs time to publish the route to the sidecar;
-#     until it does, the sidecar passes traffic straight through (seen 2026-12-02). Direct all outbound traffic from $SERVICE through $KATA_SWP.
+#     until it does, the sidecar passes traffic straight through. Direct all outbound traffic from $SERVICE through $KATA_SWP.
 GATEWAY_URI="//networkservices.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/gateways/${KATA_SWP}"
 WORKLOAD_URI="//run.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/services/${SERVICE}"
 

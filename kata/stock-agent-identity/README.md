@@ -93,7 +93,7 @@ flowchart TB
 - **Invariant:** For every request handled by `stock_agent_identity/fixed/identity.py`, `admit_request` and `exchange_workload_identity` refuse `user_bearer` and `downloaded_sa_key` credentials before any cloud call, `exchange_workload_identity` presents only the public X.509 certificate chain over mTLS while keeping the private key local, fails closed on any STS or SPIFFE attribute mismatch without falling back to caller tokens, and `read_bucket_as_workload` calls storage only with a verified workload token. A leaf must carry exactly one `spiffe://` URI — more than one, or a non-SPIFFE URI, fails chain verification; none fails the pool's attribute condition.
 - **Assumes:** The front door separates caller credentials from workload credentials; the local filesystem (`0700` dir, `0400` keys) or macOS Keychain protects the SVID private key; the WIF provider's public trust store contains only legitimate CA roots/intermediates; the clock used for certificate validity checks is accurate; and Cloud Run's metadata server is authentic in cloud mode.
 - **Does not cover:** Compromised workloads that already hold a valid leaf private key exfiltrating authorized bucket objects, certificate revocation lists (CRL/OCSP) for prematurely compromised SVIDs before expiry, end-user authorization/delegation chains (covered by `delegation_hop_envelope`), or automated SVID rotation in local mode.
-- **Proved by:** `test_1_happy_svid_mtls_sts_exchange_lists_bucket_as_spiffe_principal`, `test_2_user_bearer_token_refused_before_any_cloud_call`, `test_3_downloaded_static_sa_key_refused`, `test_4_different_spiffe_id_refused_by_attribute_condition`, `test_5_missing_san_uri_refused_by_attribute_condition`, `test_6_untrusted_ca_refused_even_with_matching_spiffe_id`, `test_7_expired_svid_refused_via_injectable_clock`, `test_8_mtls_handshake_leaf_mismatch_refused`, `test_9_wrong_subject_token_type_refused`, `test_10_private_key_never_leaves_local_boundary`, `test_11_defence_in_depth_storage_helper_refuses_user_and_static_tokens`, `test_12_cloud_mode_uses_runtime_metadata_and_refuses_user_token`, `test_13_local_pki_writer_enforces_permissions_and_public_only_trust_store`, `test_14_svid_profile_x509_extensions_and_uri_san_rules`, `test_adk_rest_api_matches_smoke_contract`.
+- **Checked by:** `test_1_happy_svid_mtls_sts_exchange_lists_bucket_as_spiffe_principal`, `test_2_user_bearer_token_refused_before_any_cloud_call`, `test_3_downloaded_static_sa_key_refused`, `test_4_different_spiffe_id_refused_by_attribute_condition`, `test_5_missing_san_uri_refused_by_attribute_condition`, `test_6_untrusted_ca_refused_even_with_matching_spiffe_id`, `test_7_expired_svid_refused_via_injectable_clock`, `test_8_mtls_handshake_leaf_mismatch_refused`, `test_9_wrong_subject_token_type_refused`, `test_10_private_key_never_leaves_local_boundary`, `test_11_defence_in_depth_storage_helper_refuses_user_and_static_tokens`, `test_12_cloud_mode_uses_runtime_metadata_and_refuses_user_token`, `test_13_local_pki_writer_enforces_permissions_and_public_only_trust_store`, `test_14_svid_profile_x509_extensions_and_uri_san_rules`, `test_adk_rest_api_matches_smoke_contract`.
 
 ## Design notes and standards
 
@@ -108,26 +108,26 @@ flowchart TB
 
 | File | Purpose |
 |---|---|
-| [`clock.py`](clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic X.509 validity and expiry tests |
-| [`pki.py`](pki.py) | P-256 (ES256) kata CA (root + intermediate), SPIFFE SVID issuance, cryptographic chain verification, and local `.kata/` PKI writer |
-| [`models.py`](models.py) | Domain models, strict offline fakes (`FakeMtlsSts`, `FakeStorageBucket`), real laptop mTLS STS client (`RealLocalStsClient`), GCS JSON reader, and Cloud Run metadata identity client |
-| [`fixed/identity.py`](fixed/identity.py) | Fixed primitive: refuses user bearer tokens and downloaded static SA keys, exchanges the agent's X.509 SVID at mTLS STS, fails closed on any STS rejection, and calls the bucket strictly as the workload principal |
-| [`broken/identity.py`](broken/identity.py) | Broken starting point: forwards the user's bearer token or a downloaded static SA key to storage, and falls back to the user's token when STS rejects a bad SVID |
-| [`phases.py`](phases.py) | Deterministic `@node` phases (`front_door_admit` → `exchange_svid_at_sts` → `read_catalog_bucket` → `synthesize_report`) |
-| [`flows.py`](flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
-| [`agent.py`](agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
-| [`apps/dynamic/agent.py`](apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
-| [`apps/graph/agent.py`](apps/graph/agent.py) | `adk web` entry for the graph expression |
-| [`run_local.py`](run_local.py) | Laptop CLI runner for `KATA_MODE=local` against real mTLS STS and GCS |
+| [`clock.py`](stock_agent_identity/clock.py) | Injectable UTC clock (`system_clock`, `ManualClock`) for deterministic X.509 validity and expiry tests |
+| [`pki.py`](stock_agent_identity/pki.py) | P-256 (ES256) kata CA (root + intermediate), SPIFFE SVID issuance, cryptographic chain verification, and local `.kata/` PKI writer |
+| [`models.py`](stock_agent_identity/models.py) | Domain models, strict offline fakes (`FakeMtlsSts`, `FakeStorageBucket`), real laptop mTLS STS client (`RealLocalStsClient`), GCS JSON reader, and Cloud Run metadata identity client |
+| [`fixed/identity.py`](stock_agent_identity/fixed/identity.py) | Fixed primitive: refuses user bearer tokens and downloaded static SA keys, exchanges the agent's X.509 SVID at mTLS STS, fails closed on any STS rejection, and calls the bucket strictly as the workload principal |
+| [`broken/identity.py`](stock_agent_identity/broken/identity.py) | Broken starting point: forwards the user's bearer token or a downloaded static SA key to storage, and falls back to the user's token when STS rejects a bad SVID |
+| [`phases.py`](stock_agent_identity/phases.py) | Deterministic `@node` phases (`front_door_admit` → `exchange_svid_at_sts` → `read_catalog_bucket` → `synthesize_report`) |
+| [`flows.py`](stock_agent_identity/flows.py) | Both ADK 2.x workflow expressions (`dynamic_app` / `dynamic_root` and `graph_app` / `graph_root`) |
+| [`agent.py`](stock_agent_identity/agent.py) | Root `adk web` / `adk api_server` entry point (`fixed` variant) |
+| [`apps/dynamic/agent.py`](stock_agent_identity/apps/dynamic/agent.py) | `adk web` entry for the dynamic expression |
+| [`apps/graph/agent.py`](stock_agent_identity/apps/graph/agent.py) | `adk web` entry for the graph expression |
+| [`run_local.py`](stock_agent_identity/run_local.py) | Laptop CLI runner for `KATA_MODE=local` against real mTLS STS and GCS |
 | [`conftest.py`](conftest.py) | `KATA=fixed\|broken` selector for `pytest` (keeps `KATA_MODE=offline`) |
-| [`tests/test_stock_agent_identity.py`](tests/test_stock_agent_identity.py) | Offline `InMemoryRunner`, PKI, cloud-adapter, and REST contract suite covering both expressions and broken self-checks |
-| [`Dockerfile`](Dockerfile) | Container build serving the `fixed` app via `adk api_server` (`.dockerignore` excludes `.kata/`) |
+| [`tests/test_stock_agent_identity.py`](stock_agent_identity/tests/test_stock_agent_identity.py) | Offline `InMemoryRunner`, PKI, cloud-adapter, and REST contract suite covering both expressions and broken self-checks |
+| [`Dockerfile`](stock_agent_identity/Dockerfile) | Container build serving the `fixed` app via `adk api_server` (`.dockerignore` excludes `.kata/`) |
 | [`setup.sh`](setup.sh) / [`smoke.sh`](smoke.sh) / [`teardown.sh`](teardown.sh) | Idempotent provisioning of WIF X.509 + bucket + local `.kata/` PKI + Cloud Run deploy, live cloud + local smoke checks, and verified teardown |
 | [`.gitignore`](.gitignore) | Ignores `.kata/` so local CA and leaf private keys are never committed |
 
 ## Run it
 
-From this kata folder:
+From this kata folder (after installing dependencies once with `uv venv && uv pip install -e .`):
 
 ### 1 · Offline (no network, no credentials)
 
@@ -150,9 +150,12 @@ In `adk web`, send a plain prompt (for example, `"read catalog"`, `"forward user
 
 ### 2 · Local laptop X.509 WIF (real cloud services, local private key)
 
-After `PROJECT_ID=<your-project> ./setup.sh` (from this kata folder):
+From this kata folder, export your project variables and run `./setup.sh` once (bootstraps shared resources, writes `env.sh`, and provisions the kata):
 
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # optional; default us-central1
+
 ./setup.sh
 KATA_MODE=local uv run python -m stock_agent_identity.run_local
 ```
@@ -168,7 +171,12 @@ You can also inspect the local mode interactively via `KATA_MODE=local uv run ad
 
 ### 3 · Cloud tier (Cloud Run + local verification + teardown)
 
+From this kata folder (skip the exports and `./setup.sh` if you already ran them above):
+
 ```bash
+export PROJECT_ID=<your-project>
+export REGION=us-central1                   # optional; default us-central1
+
 ./setup.sh
 ./smoke.sh
 ./teardown.sh
