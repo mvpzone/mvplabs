@@ -1,0 +1,15 @@
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "google-adk>=2.15.1,<3"
+
+COPY . /app/agents/verdict_lattice_join/
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "adk api_server --host 0.0.0.0 --port ${PORT:-8080} --no_use_local_storage /app/agents"]

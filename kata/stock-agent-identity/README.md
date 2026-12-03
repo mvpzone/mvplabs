@@ -35,6 +35,75 @@ This is a **platform kata**: it teaches the managed cloud half of workload ident
 - **`local`**: runs the agent on your laptop against **real** Google Cloud Workload Identity Federation (`sts.mtls.googleapis.com`) and a real read-only Cloud Storage bucket. Only the **public** CA trust store is uploaded; private keys stay local in `.kata/` (`0700`, keys `0400`, gitignored).
 - **`cloud`**: deploys the `fixed` app to Cloud Run as `kata-stock-agent-identity` under the shared zero-role runtime service account; smoke checks verify the runtime uses its own keyless identity and refuses user tokens and static keys. Managed platform SPIFFE issuance in cloud runtimes is the platform's step.
 
+## The problem
+
+Suppose Alice asks an inventory agent to read a product catalog bucket. In `stock_agent_identity/broken/identity.py`, the agent forwards Alice's bearer token or ships a downloaded service-account key, and even falls back to Alice's token when certificate exchange fails. Storage audit logs then record Alice rather than the agent, or share a long-lived static key with no workload proof. When something goes wrong, nobody can tell which workload made the call.
+
+## How this kata solves it
+
+- **Stop user tokens and static keys early.** `admit_request` strips caller tokens and refuses user bearers or static keys before any cloud call.
+- **Exchange a workload certificate over mTLS.** `exchange_workload_identity` presents the agent's SPIFFE SVID at STS while keeping the private key strictly local.
+- **Fail closed on every certificate check.** Untrusted CAs, expired certs, handshake mismatches, or wrong SPIFFE IDs halt instead of falling back to user tokens.
+- **Scope storage to the workload principal.** `read_bucket_as_workload` calls storage with only the workload token, so audit logs record the workload, never the user.
+
+## Solution architecture
+
+What runs where across local X.509 federation and the Cloud Run tier. Boxes marked *this kata* are created and removed by `setup.sh` / `teardown.sh`; the runtime service account is *shared*.
+
+```mermaid
+flowchart TB
+    caller(["You: ADK client<br/>smoke.sh"])
+
+    subgraph laptop["Your laptop · local X.509 mode (this kata)"]
+        pki[("Local kata CA & SVIDs<br/>stock_agent_identity/pki.py")]
+        agent["ADK agent · front door<br/>stock_agent_identity/fixed/identity.py"]
+        frontrefused["Refused, zero cloud calls:<br/>user bearer · static SA key"]
+        pki -.->|"private key stays local"| agent
+    end
+
+    subgraph project["Your Google Cloud project"]
+        subgraph wifbox["Workload Identity Federation · this kata"]
+            sts["Google mTLS STS<br/>RealLocalStsClient"]
+            wif{{"WIF X.509 provider<br/>kata-sai-x509"}}
+        end
+        stsrefused["Refused, fails closed:<br/>wrong SPIFFE · bad CA · expired"]
+        bucket[("Read-only GCS bucket · this kata<br/>RealGcsStorageClient")]
+        cloudrun["Cloud Run service · this kata<br/>CloudRunMetadataIdentityClient"]
+    end
+
+    caller -->|"1 · catalog request"| agent
+    agent -->|"2 · bad credential"| frontrefused
+    agent -->|"3 · mTLS SVID exchange"| sts
+    sts -->|"4 · check trust & SPIFFE"| wif
+    sts -->|"5 · federated token"| bucket
+    sts -->|"5 · refused"| stsrefused
+    caller -->|"6 · cloud turn"| cloudrun
+    cloudrun -.->|"6 · keyless metadata"| bucket
+```
+
+1. You send a catalog read request to the agent (locally via `stock_agent_identity/run_local.py` or over the ADK REST API).
+2. The front door strips caller tokens and immediately refuses forwarded user bearers or downloaded static keys with zero cloud calls.
+3. For a valid workload SVID, the agent sends the public certificate chain to Google mTLS STS while keeping its private key local.
+4. STS verifies the chain against the uploaded public trust store and enforces the `kata-sai-x509` SPIFFE attribute condition.
+5. Valid SVIDs receive a short-lived federated token to read the bucket as the workload principal; bad certificates fail closed with zero storage calls.
+6. In cloud mode, the Cloud Run service acquires its own keyless runtime identity under the shared service account and still refuses user tokens.
+
+## The guarantee
+
+- **Invariant:** For every request handled by `stock_agent_identity/fixed/identity.py`, `admit_request` and `exchange_workload_identity` refuse `user_bearer` and `downloaded_sa_key` credentials before any cloud call, `exchange_workload_identity` presents only the public X.509 certificate chain over mTLS while keeping the private key local, fails closed on any STS or SPIFFE attribute mismatch without falling back to caller tokens, and `read_bucket_as_workload` calls storage only with a verified workload token.
+- **Assumes:** The front door separates caller credentials from workload credentials; the local filesystem (`0700` dir, `0400` keys) or macOS Keychain protects the SVID private key; the WIF provider's public trust store contains only legitimate CA roots/intermediates; the clock used for certificate validity checks is accurate; and Cloud Run's metadata server is authentic in cloud mode.
+- **Does not cover:** Compromised workloads that already hold a valid leaf private key exfiltrating authorized bucket objects, certificate revocation lists (CRL/OCSP) for prematurely compromised SVIDs before expiry, end-user authorization/delegation chains (covered by `delegation_hop_envelope`), or automated SVID rotation in local mode.
+- **Proved by:** `test_1_happy_svid_mtls_sts_exchange_lists_bucket_as_spiffe_principal`, `test_2_user_bearer_token_refused_before_any_cloud_call`, `test_3_downloaded_static_sa_key_refused`, `test_4_different_spiffe_id_refused_by_attribute_condition`, `test_5_missing_san_uri_refused_by_attribute_condition`, `test_6_untrusted_ca_refused_even_with_matching_spiffe_id`, `test_7_expired_svid_refused_via_injectable_clock`, `test_8_mtls_handshake_leaf_mismatch_refused`, `test_9_wrong_subject_token_type_refused`, `test_10_private_key_never_leaves_local_boundary`, `test_11_defence_in_depth_storage_helper_refuses_user_and_static_tokens`, `test_12_cloud_mode_uses_runtime_metadata_and_refuses_user_token`, `test_13_local_pki_writer_enforces_permissions_and_public_only_trust_store`, `test_adk_rest_api_matches_smoke_contract`.
+
+## Design notes and standards
+
+- **mTLS X.509 SVID exchange over static service-account keys or user token forwarding.** Shipping JSON keys or relaying user bearers — leaks long-lived credentials and hides which workload acted; mTLS STS proves private-key possession locally and mints a short-lived workload principal.
+- **Provider attribute condition on `assertion.san.uri` over trust-store membership alone.** Trusting any leaf signed by the kata CA — lets a sibling agent (`other-agent`) obtain storage access; pinning `attribute.spiffe_id` in the WIF condition and bucket IAM binding isolates one workload.
+- **Defence-in-depth token-kind check inside `read_bucket_as_workload`.** Checking credentials only at the front door — fails if a bug or refactor passes a raw user bearer directly to the storage helper; rejecting `user_bearer` and `downloaded_sa_key` at both boundaries prevents fallback leaks.
+- **Builds on:** SPIFFE X.509-SVID (`SAN URI` `spiffe://...`), X.509 v3 / PKIX (RFC 5280) with ECDSA P-256 (`SECP256R1`) and SHA-256, OAuth 2.0 Token Exchange (RFC 8693, `urn:ietf:params:oauth:grant-type:token-exchange`), mutual-TLS client-certificate exchange (`urn:ietf:params:oauth:token-type:mtls`, RFC 7515 `x5c`-shaped DER chain), Google Cloud Workload Identity Federation / mTLS STS, and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** OAuth 2.0 Token Exchange and SPIFFE X.509-SVID define how a workload proves its own identity, but leave front-door stripping of caller bearer tokens and fail-closed refusal of fallback to user credentials to the agent boundary.
+- **Measured:** On macOS Keychain hardening runs, OpenSSL 3's default AES-256 PKCS#12 cipher is rejected by Keychain (requiring legacy PBE-SHA1-3DES export), and `ecp_http_proxy` (`libecp`) collides when multiple client certificates share a CA because its selector matches only issuer and keychain type.
+
 ## Files
 
 | File | Purpose |
@@ -150,8 +219,17 @@ On macOS, you can optionally harden private key custody so the key never sits as
 | Workload X.509 SVID + mTLS STS | — | P-256 kata CA, strict offline mTLS STS chain + attribute-condition verifier, and real WIF X.509 provider (`kata-sai` / `kata-sai-x509`) with private key kept local |
 | Least-privilege resource binding | — | Single bucket IAM binding scoped to `principalSet://…/attribute.spiffe_id/<expected>` so wrong SPIFFE IDs and ungranted runtimes fail closed |
 
+## Where you saw this
+
+When an agent acts for a person and calls a cloud API, forwarding the user's bearer token or shipping a static service-account key blurs accountability. Companion to [`delegation-hop-envelope`](../delegation-hop-envelope/), this kata stops user tokens at the front door and gives the agent its own workload identity. It exchanges a SPIFFE X.509 workload certificate over mutual TLS at a Security Token Service (STS) for a short-lived principal scoped to one read-only resource, rejecting invalid chains or wrong identities.
+
 ## Which question it answers
 
-Of the four questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
 
-- **Primary — Question 2: Whose agent is it?** (*The agent acts under authority, not as authority.*) Every cloud API call executes under a cryptographically verified, short-lived workload principal derived from the agent's own X.509 SPIFFE SVID (or the platform's keyless runtime identity), never masquerading as the end user and never relying on a downloaded static key.
+1. **What may it do, and spend, right now? (Scrutinise)** — *Supporting.* The bucket's single read-only IAM binding (`roles/storage.objectViewer`) is scoped to the federated `attribute.spiffe_id` principal, blocking wrong SPIFFE IDs and ungranted runtimes.
+2. **Whose agent is it? (Tell apart)** — *Primary.* Every storage call executes under a cryptographically verified, short-lived workload principal from the agent's X.509 SPIFFE SVID (or keyless runtime identity), never forwarding user tokens or static keys.
+3. **Can you prove it? (Witness)** — *Supporting.* Storage audit logs record the federated workload principal rather than the end user, proving which workload read the bucket.
+4. **Can it be taken back? (Recall)** — *Not the lesson here.* Deleting the WIF provider or removing the bucket IAM binding stops new exchanges and reads once short-lived federated tokens expire.
+
+**The claim behind it:** *The agent acts under authority, not as authority.*

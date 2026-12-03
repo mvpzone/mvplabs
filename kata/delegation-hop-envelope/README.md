@@ -6,6 +6,57 @@
 
 No LLM, no credentials, no network — runs on a laptop; optional cloud tier deploys it to your own Google Cloud project and removes it again.
 
+## The problem
+
+Suppose Alice approves an EU-only order shipment that crosses three services: intake, planner, and fulfillment. With the naive policy in `delegation_hop_envelope/broken/envelope.py`, services can forward Alice's raw bearer token across hops and wave through altered bodies, wrong audiences, expired or oversized lifetimes, replayed shipment calls, widened limits, forged prior-actor chains, revoked grants, and out-of-region fulfillment. Valid service signatures alone never stop a downstream hop from exceeding Alice's mandate.
+
+## How this kata solves it
+
+- **Mint a fresh pass per hop.** `delegation_hop_envelope/fixed/envelope.py` stops the user token at admission and signs a short-lived envelope bound to one callee and request.
+- **Narrow caveats and verify outermost actor.** Every hop enforces express delegation, strictly narrowed caveats, and outermost actor trust, treating nested prior actors as informational.
+- **Block side-effect replays while allowing reads.** `JtiReplayStore` claims each token id once on mutating destinations while permitting idempotent retries on read-only hops.
+- **Re-judge region lease and root revocation.** Each hop checks the region lease and `RevocationRegistry`, logging a soft denial in observe mode or failing closed.
+
+## Solution architecture
+
+How the user's token stops at the front door and each downstream hop mints and verifies its own conditional envelope.
+
+```mermaid
+flowchart TB
+    caller(["Caller with user token<br/>adk web · smoke.sh"])
+    door["Front door issuer<br/>delegation_hop_envelope/phases.py"]
+    hop2["Intake to planner hop<br/>delegation_hop_envelope/phases.py"]
+    hop3["Planner to fulfill hop<br/>delegation_hop_envelope/phases.py"]
+    policy{"Envelope verifier<br/>delegation_hop_envelope/fixed/envelope.py"}
+    replay[("Side-effect replay store<br/>JtiReplayStore")]
+    revoke[("Root revocation registry<br/>RevocationRegistry")]
+    refused["Refused or would-refuse<br/>lease · replay · revoked"]
+    synth["Chain ledger synthesizer<br/>delegation_hop_envelope/phases.py"]
+
+    subgraph cloud["Cloud tier (optional)"]
+        cloudrun["Private Cloud Run service<br/>setup.sh"]
+    end
+
+    caller -->|"1 · user bearer"| door
+    door -->|"2 · signed root grant"| hop2
+    hop2 -->|"3 · allowed read hop"| hop3
+    hop2 -->|"3 · hop refused"| refused
+    hop3 -->|"4 · allowed mutating hop"| synth
+    hop3 -->|"4 · lease or replay fail"| refused
+    refused -->|"5 · floor chain status"| synth
+    hop2 -.->|"verify envelope"| policy
+    hop3 -.->|"verify envelope"| policy
+    policy -.->|"claim mutating jti"| replay
+    policy -.->|"check root grant"| revoke
+    cloudrun -.->|"hosts ADK API"| door
+```
+
+1. The caller presents a user bearer token at the front door, which stops it from traveling downstream.
+2. The front door signs a root grant with mandate caveats and passes it to the intake-to-planner hop.
+3. Intake mints a short-lived read-only envelope verified by `delegation_hop_envelope/fixed/envelope.py`; valid calls continue to fulfillment, while refusals halt the chain.
+4. Planner mints a narrowed mutating envelope that checks `JtiReplayStore`, `RevocationRegistry`, and the region lease; failures route to refusal or soft denial.
+5. The synthesizer collects every hop decision and floors the overall chain status to the weakest hop outcome.
+
 ## What goes wrong (`broken/`)
 
 [`delegation_hop_envelope/broken/envelope.py`](delegation_hop_envelope/broken/envelope.py) passes authority down the chain without hop-level boundaries:
@@ -58,6 +109,22 @@ Key files:
 | [`delegation_hop_envelope/flows.py`](delegation_hop_envelope/flows.py) | Both ADK 2.x workflow expressions (`dynamic` and `graph`) |
 | [`delegation_hop_envelope/tests/test_delegation_hop_envelope.py`](delegation_hop_envelope/tests/test_delegation_hop_envelope.py) | Offline `InMemoryRunner` tests (both expressions), discovery check, and REST contract test |
 
+## The guarantee
+
+- **Invariant:** For every hop minted and verified by `delegation_hop_envelope/fixed/envelope.py`, user bearer tokens (`USER_BEARER_PREFIX`) never travel past the front door; every hop carries an ES256-signed envelope bound to one `aud` and one canonical request (`rq = {htm, htu, bh}` verified in constant time) with TTL in `(0, 300]` s bounded by `root_grant.expires_at`; caveats narrow monotonically and require express `can_delegate` with strictly decreasing `remaining_hops`; only the outermost `act` is authorized (nested prior actors are informational only); mutating destinations (`side_effects=True`) claim `jti` once in `JtiReplayStore` while read-only hops allow retries; every hop re-evaluates the region lease (`would_refuse` in `observe`, `refused` in `enforce`); and revoking `root_grant.grant_id` fails closed across the entire chain.
+- **Assumes:** The front door authenticates the end user and signs `RootGrant` honestly; each workload's ES256 private key in `KeyRing` is uncompromised; `JtiReplayStore` and `RevocationRegistry` are shared and consistent across verifying hops; `receiver.region` and `receiver.side_effects` metadata are authoritative; and `clock` is monotonic UTC.
+- **Does not cover:** Hardware-backed key custody or X.509/SPIFFE transport mTLS (covered by `stock_agent_identity`), distributed replay-store replication lag across regions, preventing a compromised authorized outermost actor from misusing its narrowed grant within the allowed region and budget, or verifying HTTP headers beyond `{htm, htu, bh}`.
+- **Proved by:** `test_1_happy_in_region_chain_completes`, `test_2_forwarded_user_token_refused`, `test_2b_mint_never_forwards_user_bearer_token`, `test_3_audience_mismatch_refused`, `test_4_tampered_request_body_refused`, `test_5_over_cap_ttl_refused`, `test_5b_over_cap_ttl_also_refused_at_verify`, `test_6_expired_ttl_refused`, `test_7_replay_on_mutating_hop_refused_while_readonly_retry_allowed`, `test_8_out_of_region_hop_observe_vs_enforce`, `test_9_unauthorized_redelegation_refused`, `test_10_monotonic_caveat_widening_refused`, `test_11_forged_prior_actor_escalation_refused`, `test_12_cascading_root_grant_revocation_refuses_chain`, `test_adk_rest_api_matches_smoke_contract`.
+
+## Design notes and standards
+
+- **Per-hop single-audience envelopes over forwarding the user bearer token.** Forwarding one user token — lets any compromised hop replay it against other audiences or bodies; minting a fresh ES256 pass bound to `{aud, htm, htu, bh}` confines blast radius.
+- **Authorize only the outermost `act` claim over nested prior actors.** Granting access from inner `act.act` entries — lets a caller forge an elevated prior actor; treating nested entries strictly as informational audit data aligns with RFC 8693 §4.1.
+- **Side-effect-aware `jti` replay protection over global or omitted checks.** Blocking all retries or skipping replay checks — breaks idempotent read hops or allows duplicate shipments; claiming `jti` only when `side_effects=True` protects mutations without breaking safe retries.
+- **Enforce the `300` s TTL cap and caveats at mint and verify.** Checking limits only at mint — fails against a rogue minter with a valid key; re-verifying caps, root signature, and caveats at the receiver enforces defense in depth.
+- **Builds on:** JSON Web Signature / JWT ES256 (RFC 7515 / RFC 7519: `iss`, `sub`, `aud`, `iat`, `exp`, `jti`), OAuth 2.0 Token Exchange actor claims (RFC 8693 §4.1 `act`), DPoP-style HTTP request binding (RFC 9449 `htm`, `htu`, base64url SHA-256 `bh`), SHA-256 canonical JSON digests, and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** RFC 8693 and RFC 9449 define `act` nesting and HTTP proof-of-possession binding separately, leaving monotonic caveat attenuation, per-hop region-lease re-judgment (`observe` vs `enforce`), side-effect-scoped `jti` replay rules, and cascading root-grant revocation to the delegation envelope profile.
+
 ## Run it
 
 From this kata folder (requires Python 3.13 and `uv`):
@@ -106,3 +173,18 @@ PROJECT_ID=<your-project> ./setup.sh && ./smoke.sh; ./teardown.sh
 `./setup.sh` runs the idempotent shared bootstrap (enables Cloud Run, Artifact Registry, and Cloud Build; creates image repo `kata` and zero-role service account `kata-run`; writes `./env.sh`) and then builds and deploys `kata-delegation-hop-envelope`. Always run `./teardown.sh`, even if `./smoke.sh` fails. When you are finished with every kata, remove the shared repo and service account with `./teardown.sh --shared`.
 
 Built with: ADK 2.x workflows (dynamic + graph), InMemoryRunner.
+
+## Where you saw this
+
+When a person approves a task that spans a chain of agents across regions, valid workload identities alone are not enough if a downstream hop steps outside the grant's region lease. This kata stops the user's token at the front door and mints a short-lived, single-callee envelope bound to each exact request. Every hop re-checks the region lease (`would_refuse` in observe, `refused` in enforce), narrows caveats monotonically without trusting prior-actor lists, blocks side-effect replays, and fails closed on root revocation.
+
+## Which question it answers
+
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+
+1. **What may it do, and spend, right now? (Scrutinise)** — *Paired.* Every hop re-checks the user's region lease (`observe` vs `enforce`), monotonic caveat narrowing, request binding (`htm`, `htu`, `bh`), TTL cap, and side-effect `jti` replay protection.
+2. **Whose agent is it? (Tell apart)** — *Primary.* Each hop mints a single-audience ES256 pass under its own workload identity evaluated solely on the outermost `act`, never forwarding user bearer tokens or trusting prior-actor lists.
+3. **Can you prove it? (Witness)** — *Supporting.* Structured per-hop `HopDecision` events record audience, outermost actor, informational prior actors, effective caveats, and refusal reasons across the chain.
+4. **Can it be taken back? (Recall)** — *Paired.* Revoking the signed `root_grant.grant_id` once in `RevocationRegistry` cascades immediately, failing closed on every downstream hop without touching individual services.
+
+**The claim behind it:** *The agent acts under authority, not as authority.*

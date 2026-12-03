@@ -40,6 +40,79 @@ compose_reply (allowed payload OR typed gateway refusal + witness metadata)
 
 This is a **platform kata**: it teaches the managed cloud-infrastructure half of outbound egress control alongside its in-process twin ([`../credential-escrow-proxy/`](../credential-escrow-proxy/)). Every node is deterministic (no LLM, no `.env`).
 
+## The problem
+
+Suppose an assistant fetches weather and time updates, and a prompt injects a paste-site or cloud-metadata URL. In `stock_agent_gateway_egress/broken/egress.py`, an in-code allowlist checks URL substrings and honors bypass flags or direct sockets. Injected URLs containing an allowed hostname slip straight out to attacker webhooks or the metadata server, and even blocked calls leave no independent log outside the agent.
+
+## How this kata solves it
+
+- **Remove all allowlists from agent code.** `execute_outbound_call` holds no host list and ignores every bypass or direct-socket flag.
+- **Tunnel every outbound call through a sidecar.** On Cloud Run, the ambient networking sidecar routes all traffic over mTLS carrying the agent's own identity.
+- **Enforce default-deny policy at the gateway.** An IAP Unified Access Policy (`kata-agw-allow`) permits only two named hosts and refuses everything else with 403.
+- **Keep an independent witness log.** Because every connection crosses the gateway, Cloud Logging records every allow and deny decision outside the agent's control.
+
+## Solution architecture
+
+What runs where in the cloud tier. Boxes marked *this kata* are created and removed by `setup.sh` / `teardown.sh`; the Agent Gateway and its authorization wiring are *yours*.
+
+```mermaid
+flowchart TB
+    caller(["You: ADK REST client<br/>smoke.sh"])
+
+    subgraph project["Your Google Cloud project · one region"]
+        subgraph agentsvc["Cloud Run · kata-stock-agent-gateway-egress (this kata)"]
+            agent["ADK agent · no allowlist<br/>stock_agent_gateway_egress/fixed/egress.py"]
+            sidecar["Ambient networking sidecar<br/>stock_agent_gateway_egress/entrypoint.sh"]
+            agent -->|"every outbound call"| sidecar
+        end
+
+        route["EgressRouting · this kata<br/>kata-agw-route"]
+
+        subgraph gateway["Agent Gateway · yours (Secure Web Proxy)"]
+            agw["Gateway TLS inspection<br/>parses real host"]
+            authz["AUTHZ policy + IAP extension<br/>fails closed"]
+            agw --> authz
+        end
+
+        subgraph decide["Decision · IAP + Cloud Logging"]
+            uap{{"UAP kata-agw-allow · this kata<br/>two allowed hosts only"}}
+            logs[("Cloud Logging<br/>IAP witness log")]
+            uap -.->|"every decision"| logs
+        end
+
+        allowed["Allowed hosts<br/>api.open-meteo.com · timeapi.io"]
+        refused["403, never leaves:<br/>pastebin · webhook · metadata"]
+    end
+
+    caller -->|"1 · a turn"| agent
+    sidecar -.->|"2 · mTLS tunnel"| route
+    route -.-> agw
+    authz -->|"3 · check host"| uap
+    gateway -->|"4 · allowed: forward"| allowed
+    gateway -->|"4 · refused"| refused
+```
+
+1. You send a turn to the agent over the ADK REST API.
+2. Every outbound request goes through the ambient sidecar, which tunnels it to your Agent Gateway via `kata-agw-route` carrying the agent's own identity.
+3. The gateway inspects the real destination host and asks IAP to evaluate `kata-agw-allow`; every allow and deny decision is logged.
+4. Calls to `api.open-meteo.com` and `timeapi.io` are forwarded; paste sites, webhooks, injected URLs, and metadata calls get 403 and never leave.
+
+## The guarantee
+
+- **Invariant:** For every outbound call dispatched by `stock_agent_gateway_egress/fixed/egress.py`, agent code holds zero host allowlists or deny-lists, ignores `direct_transport`, `bypass_allowlist`, and `direct_socket`, sends every request through `gateway_transport`, and never reaches an upstream host unless the out-of-process gateway's UAP rule matches both the caller's SPIFFE agent principal and the parsed destination hostname (`api.open-meteo.com` or `timeapi.io`), recording every allow and deny decision in the gateway's witness log.
+- **Assumes:** Cloud Run ambient networking (`--ambient-networking`, `--vpc-egress=all`) and an `EgressRouting` created before deployment intercept all container egress; the container trusts `AGENT_GATEWAY_ROOT_CERT` via `stock_agent_gateway_egress/entrypoint.sh`; and the Agent Gateway enforces IAP AUTHZ with `failOpen: false` and default-deny UAP rules.
+- **Does not cover:** Data exfiltration or prompt-injected payloads smuggled through an allowed host (`api.open-meteo.com` or `timeapi.io`), DNS rebinding or compromised upstream endpoints behind an allowed hostname, or immediate revocation within the ~80–120 s UAP propagation window.
+- **Proved by:** `test_allowed_turns_mediated_and_witnessed_by_gateway`, `test_refused_turns_blocked_by_gateway_and_never_reach_upstream`, `test_injected_urls_cannot_bypass_gateway`, `test_bypass_flag_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_in_code_host_allowlist`, `test_wrong_agent_principal_refused_by_gateway`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_cloud_ambient_transport_adapter_offline`, `test_adk_rest_api_contract_all_five_turns`.
+
+## Design notes and standards
+
+- **Zero in-code allowlist over duplicated agent and gateway lists.** Keeping an in-code allowlist — invites substring bugs, bypass flags, and silent local refusals; delegating all host checks to the gateway ensures uniform enforcement and witness logging.
+- **Create `EgressRouting` before Cloud Run deploy over post-deploy wiring.** Deploying the service before the route exists — lets the ambient sidecar emit unmediated traffic until redeployed; ordering route creation first guarantees enforcement from the first request.
+- **Strict HTTP 403 classification for gateway refusals.** Treating any non-2xx status as a gateway block — confuses upstream 404/422/5xx responses with policy denials; treating only HTTP 403 as a gateway refusal keeps witness telemetry accurate.
+- **Builds on:** HTTP CONNECT tunneling over mutual TLS (Cloud Run ambient networking / Secure Web Proxy), SPIFFE workload principals (`principal://...`), Common Expression Language (CEL) in IAM Unified Access Policies (`iap.googleapis.com/resources.egressViaIAP`, `destination.unregistered.host`), X.509 CA trust store injection (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`), and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** HTTP CONNECT and TLS inspection specify transport tunneling, but leave binding container-wide default-deny egress policy to a workload's SPIFFE identity and surfacing structured, non-bypassable refusal telemetry to the agent gateway layer.
+- **Measured:** On a live Agent Gateway for Cloud Run, `EgressRouting` must exist before Cloud Run deploy or calls leave unmediated, UAP rule edits take ~80–120 s to propagate (routes and bindings up to ~5 min), and only HTTP 403 signals a gateway refusal while 404/422/5xx come from the destination.
+
 ## Modes (`KATA_MODE`)
 
 - **`offline`** (default for `pytest`): runs a strict `FakeAgentGateway` (exact host parser, agent SPIFFE principal verification, default-deny UAP rule table, and immutable witness log) in front of `FakeUpstreamEndpoints` — zero network, zero credentials, runs anywhere.
@@ -185,11 +258,17 @@ These are the failures we actually hit while validating this kata.
 | TLS inspection trust bootstrapping | — | Startup `entrypoint.sh` installing `AGENT_GATEWAY_ROOT_CERT` into the container CA bundle (`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`) so TLS-inspected allowed hosts verify cleanly |
 | Non-bypassable refusal & witness | — | Removal of all in-code allowlists and direct-socket escape hatches; refused hosts never reach upstream and every decision is recorded outside the agent in the gateway log |
 
+## Where you saw this
+
+When an agent makes outbound HTTP calls, an allowlist kept inside agent code can be bypassed by injected URLs or direct sockets. Companion to [`credential-escrow-proxy`](../credential-escrow-proxy/), this kata moves egress policy entirely outside the agent onto a managed cloud gateway. A Cloud Run ambient sidecar tunnels every outbound connection under the agent's managed identity through Secure Web Proxy and Identity-Aware Proxy (IAP), allowing only permitted hosts while refusing and logging every unlisted or metadata destination at the gateway.
+
 ## Which question it answers
 
 Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
 
 1. **What may it do, and spend, right now? (Scrutinise)** — *Primary.* Egress authorization is computed outside the agent on every outbound connection by the Agent Gateway's IAP Unified Access Policy, so an injected URL, flag, or direct socket cannot route around it.
-2. Whose agent is it? (Tell apart) — *Supporting.* The ambient sidecar authenticates the agent's Cloud Run Agent Identity over mTLS CONNECT so the gateway's policy binds strictly to this workload's SPIFFE principal.
+2. **Whose agent is it? (Tell apart)** — *Supporting.* The ambient sidecar authenticates the agent's Cloud Run Agent Identity over mTLS CONNECT so the gateway's policy binds strictly to this workload's SPIFFE principal.
 3. **Can you prove it? (Witness)** — *Paired.* Because every outbound attempt traverses the out-of-process gateway, the gateway's own decision log acts as an independent witness that the agent cannot suppress or fabricate.
 4. **Can it be taken back? (Recall)** — *Not the lesson here.* Removing the policy binding, or editing the rule, reaches the gateway in about 80–120 seconds with no change to the agent and no restart.
+
+**The claim behind it:** *Trust is never a property; it is always a computation.*

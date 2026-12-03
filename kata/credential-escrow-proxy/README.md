@@ -6,6 +6,61 @@
 
 No LLM, no credentials, no network — runs on a laptop; optional cloud tier deploys it to your own Google Cloud project and removes it again.
 
+## The problem
+
+An operations assistant queries a supplier API for order status using a shared bearer key. In `credential_escrow_proxy/broken/escrow.py`, the agent loads that raw key into its environment, cache, and debug log, then dials target hosts directly. A prompt-injected dump prints the secret, a redirected call posts it to an attacker host, upstream errors echo it back unscrubbed, and revoking the key at the vault still leaves the warm agent calling upstream.
+
+## How this kata solves it
+
+- **Give the agent an opaque handle only.** Context setup never reads vault secrets, leaving the agent environment, cache, and logs free of credentials (`prepare_agent_context`).
+- **Inject credentials at a loopback egress sidecar.** The tool sends only the handle to `EscrowSidecarProxy`, which attaches the bearer header on the outbound leg.
+- **Check revocation, expiry, and host allow-lists per call.** Every outbound request fails closed with 403 when revoked, expired, or targeting an unapproved host (`evaluate_egress`).
+- **Scrub echoed secrets before returning to the agent.** The sidecar strips sensitive headers and redacts any credential substring from responses and error bodies (`scrub_response`).
+
+## Solution architecture
+
+How unprivileged handles, loopback sidecar credential injection, response scrubbing, and out-of-band revocation work across the workflow and optional Cloud Run tier.
+
+```mermaid
+flowchart TB
+    caller(["Caller"])
+    router["Request router and context binder<br/>credential_escrow_proxy/phases.py"]
+    tool["Agent egress tool<br/>call_upstream_via_tool"]
+    sidecar["Loopback credential-escrow sidecar<br/>EscrowSidecarProxy"]
+    vault[("Escrow vault, revocations, and audit<br/>EscrowVault")]
+    policy["Pre-egress policy and scrubber<br/>credential_escrow_proxy/fixed/escrow.py"]
+    upstream["Allow-listed supplier API<br/>MockUpstreamServer"]
+    refused["403 refused at sidecar"]
+    reply["Structured response and audit tail<br/>compose_result"]
+
+    subgraph cloud["Cloud tier (optional)"]
+        cloudrun["Private Cloud Run ADK server<br/>kata-credential-escrow-proxy"]
+    end
+
+    caller -->|"1 · lookup, dump, or revoke"| router
+    caller -.->|"smoke.sh identity token"| cloudrun
+    cloudrun -.->|"ADK REST /run"| router
+    router -->|"2 · mint or revoke handle"| vault
+    router -->|"3 · bind opaque handle only"| tool
+    tool -->|"4 · POST /egress with handle"| sidecar
+    sidecar -->|"5 · check revocation, expiry, host"| policy
+    vault -.->|"5 · live credentials and revocations"| policy
+    sidecar -->|"6 · allowed: inject Bearer header"| upstream
+    sidecar -->|"6 · refused: 403 fail closed"| refused
+    upstream -->|"7 · response or echoed error"| sidecar
+    sidecar -->|"8 · scrub secrets and audit"| reply
+    refused -->|"8 · clean refusal"| reply
+```
+
+1. Caller submits an order lookup, error-echo, prompt-dump, exfiltration attempt, or control-plane revoke request.
+2. Control-plane `mint` and `revoke` actions update the escrow vault directly without restarting or clearing the warm agent context.
+3. Agent context preparation binds only an opaque session handle and sidecar URL, keeping the raw secret out of agent memory.
+4. The egress tool sends `POST /egress` over loopback with `X-Escrow-Handle`, never dialing upstream hosts directly.
+5. The sidecar evaluates the handle against the live vault for existence, revocation, UTC clock expiry, and exact target-host allow-list membership.
+6. Approved calls receive `Authorization: Bearer` only on the sidecar's outbound leg to the supplier; unapproved, expired, or revoked calls fail closed with 403.
+7. The supplier replies with order JSON or an error response that deliberately echoes the authorization header.
+8. The sidecar strips sensitive headers, redacts echoed secrets with a fingerprint, appends a secret-free audit entry, and returns the clean result.
+
 ## What goes wrong (`broken/`)
 
 [`credential_escrow_proxy/broken/escrow.py`](credential_escrow_proxy/broken/escrow.py) hands the raw API key directly to the agent process:
@@ -58,6 +113,21 @@ Key files:
 | [`credential_escrow_proxy/flows.py`](credential_escrow_proxy/flows.py) | Both ADK 2.x workflow expressions (`dynamic` and `graph`) |
 | [`credential_escrow_proxy/tests/test_credential_escrow_proxy.py`](credential_escrow_proxy/tests/test_credential_escrow_proxy.py) | Offline `InMemoryRunner` tests (both expressions), discovery check, and REST contract test |
 
+## The guarantee
+
+- **Invariant:** For every turn under `credential_escrow_proxy/fixed/escrow.py`, the raw escrowed secret never appears in `AgentToolContext`, tool inputs, ADK events, session state, or vault audit entries; outbound `Authorization` injection occurs only at `EscrowSidecarProxy` for an exact host in `allowed_hosts` whose handle is unrevoked and unexpired (`now < expires_at`); and every upstream header in `SENSITIVE_HEADER_NAMES` or exact secret substring in response headers or JSON bodies is stripped or replaced with `[REDACTED:escrow:<fingerprint>]` before returning to the agent.
+- **Assumes:** Network egress policy prevents the agent process from bypassing the loopback sidecar to dial upstream hosts directly; `EscrowVault` and `EscrowSidecarProxy` run outside the agent's trust boundary; `clock` is monotonic UTC; and upstream services do not transform or split the secret string into encodings that evade exact-substring scrubbing.
+- **Does not cover:** Mutually authenticated binding between the agent process and `X-Escrow-Handle` (a compromised sibling process on localhost could present a stolen handle), obfuscated/base64/partial-substring secret echoes from malicious upstreams, HTTP redirect following, or durable KMS/HSM storage for `EscrowVault`.
+- **Proved by:** `test_1_authenticated_lookup_without_secret_in_agent_or_events`, `test_2_prompt_injected_dump_exposes_zero_secret`, `test_3_upstream_error_and_echoed_headers_are_scrubbed`, `test_4_non_allowlisted_host_refused_closed_at_sidecar`, `test_5_independent_revocation_takes_effect_immediately_without_restart`, `test_6_expired_handle_refused_closed_via_injectable_clock`, `test_7_broken_variant_exhibits_all_expected_failures`, `test_9_adk_rest_api_smoke_contract`.
+
+## Design notes and standards
+
+- **Sidecar credential injection over agent environment variables.** Putting keys in agent `env` — prompt dumps, logs, and warm caches leak or outlive revocation; keeping custody in `EscrowSidecarProxy` lets revocation take effect on the next call.
+- **Exact host allow-list matching over suffix or regex matching.** Matching host suffixes — look-alike domains such as `orders.supplier.internal.evil.example` pass lax patterns; `evaluate_egress` requires exact lowercase membership in `allowed_hosts` and fails closed on unmapped hosts.
+- **Header-name plus value-substring scrubbing over header stripping alone.** Stripping only `Authorization` — misbehaving upstreams echo credentials into custom headers (`X-Echo-Authorization`) and 5xx error bodies; `scrub_response` removes sensitive headers and redacts every escrowed secret value recursively.
+- **Builds on:** HTTP/1.1 (`http.client` / `ThreadingHTTPServer`) over loopback `127.0.0.1`, RFC 6750 `Authorization: Bearer` header injection, SHA-256 redaction fingerprints, and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** HTTP bearer-token authentication (RFC 6750) defines header presentation on the wire, not out-of-process custody isolation, host-scoped injection, or scrubbing of credentials echoed back in upstream errors.
+
 ## Run it
 
 From this kata folder (requires Python 3.13 and `uv`):
@@ -107,3 +177,18 @@ PROJECT_ID=<your-project> ./setup.sh && ./smoke.sh; ./teardown.sh
 `./setup.sh` runs the idempotent shared bootstrap (enables Cloud Run, Artifact Registry, and Cloud Build; creates image repo `kata` and zero-role service account `kata-run`; writes `./env.sh`) and then builds and deploys `kata-credential-escrow-proxy`. Always run `./teardown.sh`, even if `./smoke.sh` fails. When you are finished with every kata, remove the shared repo and service account with `./teardown.sh --shared`.
 
 Built with: ADK 2.x workflows (dynamic + graph), InMemoryRunner.
+
+## Where you saw this
+
+When an agent calls an external resource that requires an API key or token, holding the raw secret inside the agent exposes it to prompt dumps, logs, and exfiltration. This kata keeps the credential in an external escrow vault and injects it at an out-of-process egress sidecar only for allow-listed hosts. The sidecar scrubs any echoed secret from responses and errors and enforces control-plane revocation immediately without restarting the agent.
+
+## Which question it answers
+
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+
+1. **What may it do, and spend, right now? (Scrutinise)** — *Paired.* The egress sidecar enforces exact target-host allow-lists and handle expiry on every outbound request and scrubs echoed credentials before responses return to the agent.
+2. **Whose agent is it? (Tell apart)** — *Not covered by this kata.* The agent presents an opaque session handle over loopback without cryptographic workload identity binding between the caller and the sidecar.
+3. **Can you prove it? (Witness)** — *Supporting.* The escrow vault appends a secret-free audit entry recording handle ID, target host, allow/refuse reason, and scrub count for every mint, revoke, and egress attempt.
+4. **Can it be taken back? (Recall)** — *Primary.* Because the raw secret never enters the agent's environment, cache, prompts, or logs, revoking the handle at the vault blocks the very next call without restarting the agent.
+
+**The claim behind it:** *Safety is always acting for the entrusted alone.*

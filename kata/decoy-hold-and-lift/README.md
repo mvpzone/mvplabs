@@ -6,6 +6,56 @@
 
 No LLM, no credentials, no network — runs on a laptop; optional cloud tier deploys it to your own Google Cloud project and removes it again.
 
+## The problem
+
+Suppose Alice's agent touches a seeded decoy document, or enters a rapid write loop. With the naive engine in `decoy_hold_and_lift/broken/recall.py`, a caller flag skips the in-tool canary check completely, while repeated alerts spawn duplicate watch threads. When enforcement does fire, it wipes session history and revokes Alice's identity, yet still lets her self-lift the hold, lets a timer auto-release it, and lets investigators freeze sessions directly without gate review.
+
+## How this kata solves it
+
+- **Evaluate digest-pinned rules at the gate.** `decoy_hold_and_lift/fixed/recall.py` checks decoy and runaway rules outside the tool and fails closed on tampered digests.
+- **Correlate notices into one watch thread.** Observe trips append to a single session watch thread and reopen archived threads with `reopened_after`.
+- **Quarantine read-only without destroying evidence.** Enforced holds block new acts across every surface while keeping history readable and identity unrevoked.
+- **Require asymmetric lift and gate-adjudicated proposals.** Lifting refuses self-lift, timers, and stale evidence; direct investigator freezes fail closed unless adjudicated by `RecallEngine`.
+
+## Solution architecture
+
+How requests pass through digest-pinned gate adjudication before any tool executes, feeding one watch thread and an append-only witness log.
+
+```mermaid
+flowchart TB
+    caller(["Actor, reviewer, or investigator<br/>adk web · smoke.sh"])
+    parse["Request parser<br/>decoy_hold_and_lift/phases.py"]
+    rules[("Digest-pinned recall rules<br/>decoy_hold_and_lift/models.py")]
+    gate{"Recall adjudication gate<br/>decoy_hold_and_lift/fixed/recall.py"}
+    tool["Workspace tool runner<br/>decoy_hold_and_lift/phases.py"]
+    blocked["Blocked or refused<br/>hold · self-lift · direct freeze"]
+    watch[("Correlated watch thread<br/>decoy_hold_and_lift/models.py")]
+    witness[("Append-only witness log<br/>decoy_hold_and_lift/models.py")]
+    synth["Outcome synthesizer<br/>decoy_hold_and_lift/phases.py"]
+
+    subgraph cloud["Cloud tier (optional)"]
+        cloudrun["Private Cloud Run service<br/>setup.sh"]
+    end
+
+    caller -->|"1 · send action"| parse
+    parse -->|"2 · check rules"| gate
+    rules -.->|"verify digest"| gate
+    gate -->|"3 · allow or observe"| tool
+    gate -->|"3 · hold or refusal"| blocked
+    gate -->|"4 · append notice"| watch
+    gate -->|"4 · record verdict"| witness
+    tool -->|"5 · return output"| synth
+    blocked -->|"5 · return refusal"| synth
+    gate -->|"5 · control result"| synth
+    cloudrun -.->|"hosts ADK API"| parse
+```
+
+1. An actor, reviewer, or investigator sends a workspace or control action to the workflow.
+2. The parser normalizes session context and passes the request to the gate, which verifies each rule's SHA-256 digest before evaluating.
+3. Allowed turns, history reads, and observe-mode trips proceed to the workspace tool; enforced holds, bad digests, self-lifts, and direct freezes are refused.
+4. Every trip, hold, lift, or refusal updates the session's single reopening watch thread and appends to the witness log.
+5. The synthesizer returns the final verdict, watch thread state, and witness records to the caller.
+
 ## What goes wrong (`broken/`)
 
 [`decoy_hold_and_lift/broken/recall.py`](decoy_hold_and_lift/broken/recall.py) breaks every step of the recall lifecycle:
@@ -47,6 +97,21 @@ Key files:
 | [`decoy_hold_and_lift/phases.py`](decoy_hold_and_lift/phases.py) | Deterministic `@node` phases and `RecallMetadataPlugin` |
 | [`decoy_hold_and_lift/flows.py`](decoy_hold_and_lift/flows.py) | Both ADK 2.x workflow expressions (`dynamic` and `graph`) |
 | [`decoy_hold_and_lift/tests/test_decoy_hold_and_lift.py`](decoy_hold_and_lift/tests/test_decoy_hold_and_lift.py) | Offline `InMemoryRunner` tests (6 invariants × 2 expressions), discovery check, and REST contract test |
+
+## The guarantee
+
+- **Invariant:** For every turn adjudicated by `decoy_hold_and_lift/fixed/recall.py` (`RecallEngine`), decoy and runaway rules execute at the gate before any tool runs (ignoring tool-level bypass flags) and fail closed on any SHA-256 `rule_digest` mismatch; `observe` trips correlate into one `watch:<session_id>` thread that reopens archived threads with `reopened_after`; `enforce` holds block new acts across every surface with `QUARANTINE` while keeping history readable and identity unrevoked; lifting refuses self-lift (`reviewer_id == held_actor_id`), clock-only expiry, and stale evidence (`evidence_at <= held_at`); and direct investigator freezes fail closed unless submitted as a digest-pinned proposal adjudicated by the gate.
+- **Assumes:** Every workspace tool invocation routes through `gate_adjudicate` before `execute_tool` (no side channel around the gate); `RecallStore` persists holds, watch threads, and witness records atomically per session; the front door authenticates `actor_id`, `reviewer_id`, and `asker_id` honestly; and `clock` supplies monotonic UTC timestamps for runaway strike windows and `held_at` comparisons.
+- **Does not cover:** Cryptographic signing of `WitnessRecord` entries or reviewer lift approvals, multi-process distributed lock/state synchronization across replicas, authenticating that `reviewer_id` holds an external reviewer role beyond `reviewer_id != held_actor_id`, or undoing external side effects executed before a runaway strike threshold is crossed.
+- **Proved by:** `test_1_observe_decoy_outside_tool_and_single_correlated_watch_thread`, `test_2_runaway_rule_window_observe_and_enforce`, `test_3_tampered_rule_digest_fails_closed`, `test_4_enforce_read_only_hold_blocks_every_surface_preserves_history_and_identity`, `test_5_asymmetric_lift_refuses_self_lift_and_time_advance_then_resumes`, `test_6_closed_loop_rejects_direct_freeze_and_gate_adjudicates_proposal`, `test_adk_web_apps_and_root_discovery`, `test_adk_rest_api_wire_matches_smoke_scenario`.
+
+## Design notes and standards
+
+- **Evaluate decoy and runaway rules at the gate rather than inside tools.** Checking canaries inside tool code — lets a caller flag (`skip_canary_check`) or compromised tool bypass detection; enforcing digest-pinned rules at `gate_adjudicate` makes `execute_tool` unreachable once blocked.
+- **Read-only quarantine preserving history and identity over destructive wipe.** Deleting transcripts or revoking identity on hold — destroys forensic evidence and widens lockout; pausing retention under a cross-surface read-only hold isolates the session while keeping history readable.
+- **Asymmetric lift over TTL auto-release or self-lift.** Auto-expiring holds on a timer or allowing self-lift — lets a compromised agent wait out containment or unfreeze itself; requiring a distinct reviewer, reason, and `evidence_at > held_at` keeps recall non-self-reversible.
+- **Gate-adjudicated freeze proposals over direct investigator mutation.** Letting external services mutate hold state directly — bypasses rule-digest checks and witness logging; routing proposals with asker authority through `RecallEngine` keeps one audited decision path.
+- **Builds on:** SHA-256 canonical JSON rule digests and ADK `Workflow`, `@node`, and `BasePlugin` primitives.
 
 ## Run it
 
@@ -101,3 +166,22 @@ PROJECT_ID=<your-project> ./setup.sh && ./smoke.sh; ./teardown.sh
 `./setup.sh` runs the idempotent shared bootstrap (enables Cloud Run, Artifact Registry, and Cloud Build; creates image repo `kata` and zero-role service account `kata-run`; writes `./env.sh`) and then builds and deploys `kata-decoy-hold-and-lift`. Always run `./teardown.sh`, even if `./smoke.sh` fails. When you are finished with every kata, remove the shared repo and service account with `./teardown.sh --shared`.
 
 Built with: ADK 2.x workflows (dynamic + graph), InMemoryRunner.
+
+## Where you saw this
+
+When an agent trips a decoy or runaway rule, the platform must contain the session without erasing evidence or letting the agent unfreeze itself:
+
+- Observe mode logs `WOULD` decisions into one watch thread per session, reopening it cleanly if archived.
+- Enforce mode places a cross-surface read-only hold without wiping transcripts or revoking the user's identity.
+- Lifting a hold refuses self-lift and timers, requiring an independent reviewer with fresher evidence and gate adjudication for proposals.
+
+## Which question it answers
+
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+
+1. **What may it do, and spend, right now? (Scrutinise)** — *Supporting.* Digest-pinned decoy and runaway rules execute at the gate before any tool runs, failing closed on tampered digests or runaway write windows.
+2. **Whose agent is it? (Tell apart)** — *Not the lesson here.* Holds keep the actor's identity unrevoked while asymmetric lift compares `reviewer_id` against `held_actor_id` to forbid self-lifting.
+3. **Can you prove it? (Witness)** — *Supporting.* Every observe trip, hold, lift, refusal, and proposal appends to an append-only witness log and one correlated session watch thread (`watch:<session_id>`).
+4. **Can it be taken back? (Recall)** — *Primary.* Enforced holds quarantine sessions read-only across every surface without wiping history, refuse self-lift, timers, and direct freezes, and require an independent reviewer with fresher evidence to lift.
+
+**The claim behind it:** *Safety is always acting for the entrusted alone.*

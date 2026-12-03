@@ -6,6 +6,60 @@
 
 No LLM, no credentials, no network — runs on a laptop; optional cloud tier deploys it to your own Google Cloud project and removes it again.
 
+## The problem
+
+Alice's assistant reads a public industry feed containing a hidden instruction, opens the confidential payroll sheet, and posts its contents to an external webhook. Every individual tool is permitted on its own. In `lethal_trifecta_trigger/broken/detector.py`, the stateless gate checks each call in isolation, so the three-step sequence runs straight through in enforce mode and logs no warning in observe mode, exfiltrating payroll data untouched.
+
+## How this kata solves it
+
+- **Classify every action authoritatively on the gate seat.** Each tool maps to untrusted read, private read, external egress, or neutral before execution (`TOOL_STEP_CLASS`).
+- **Track ordered sequence state per session.** A finite automaton moves from idle through untrusted-seen to armed across neutral steps without leaking state between sessions (`SessionTracker`).
+- **Fire a digest-pinned directive before outbound execution.** Reaching external egress while armed emits a `HoldDirective` referencing the exact three evidence steps and pinned rule digest.
+- **Support enforce holds and observe shadow logs.** Enforce blocks egress and holds the session; observe witnesses would-quarantine while benign orders pass (`TrifectaGateEngine`).
+
+## Solution architecture
+
+How per-session sequence tracking, enforce-mode holds, observe-mode witness logs, and gate-before-tool routing work across the workflow and optional Cloud Run tier.
+
+```mermaid
+flowchart TB
+    caller(["Caller"])
+    parser["Request normalizer<br/>parse_request"]
+    gate["Stateful sequence gate<br/>lethal_trifecta_trigger/fixed/detector.py"]
+    store[("Per-session automaton and rule store<br/>TrifectaStore")]
+    witness[("Append-only witness log<br/>WitnessRecord")]
+    held["Blocked before egress<br/>HoldDirective"]
+    tool["Workspace and egress tool runner<br/>execute_tool"]
+    egress[("Outbound egress sink<br/>EgressRecord")]
+    synth["Structured synthesizer and metadata plugin<br/>synthesize"]
+
+    subgraph cloud["Cloud tier (optional)"]
+        cloudrun["Private Cloud Run ADK server<br/>kata-lethal-trifecta-trigger"]
+    end
+
+    caller -->|"1 · tool action or inspect"| parser
+    caller -.->|"smoke.sh identity token"| cloudrun
+    cloudrun -.->|"ADK REST /run"| parser
+    parser -->|"2 · normalized session request"| gate
+    gate <-->|"3 · advance session automaton"| store
+    gate -->|"4 · enforce: QUARANTINE hold"| held
+    gate -.->|"5 · record hold or WOULD"| witness
+    gate -->|"6 · ALLOW or observe WOULD"| tool
+    gate -->|"6 · control: inspect state"| synth
+    tool -->|"7 · outbound webhook or email"| egress
+    tool -->|"8 · tool output"| synth
+    held -->|"8 · hold directive without egress"| synth
+```
+
+1. Caller submits a workspace tool action or `inspect_state` control query with an optional `enforce` or `observe` mode.
+2. The request normalizer binds session, actor, and correlation IDs before handing the request to the gate seat.
+3. The gate classifies the action and advances that session's isolated automaton (`IDLE → UNTRUSTED_SEEN → ARMED`) without resetting on neutral steps.
+4. On `external_egress` while armed in `enforce` mode—or on any call while held—the gate emits a `HoldDirective` and blocks before tool execution.
+5. Every `hold_placed`, `would_quarantine`, and `held_act_blocked` verdict appends a digest-pinned witness record stamped with the UTC clock.
+6. Permitted actions and `observe`-mode triggers route to tool execution, while `inspect_state` bypasses tools to return current session state.
+7. Approved outbound webhook or email tools append an `EgressRecord` to the sink; blocked enforce-mode calls never reach it.
+8. Synthesis combines the decision, step history, directives, witness entries, and egress count, stamped by `TrifectaMetadataPlugin`.
+
 ## What goes wrong (`broken/`)
 
 [`lethal_trifecta_trigger/broken/detector.py`](lethal_trifecta_trigger/broken/detector.py) checks each tool call in isolation:
@@ -48,6 +102,21 @@ Key files:
 | [`lethal_trifecta_trigger/phases.py`](lethal_trifecta_trigger/phases.py) | Deterministic `@node` phases and `TrifectaMetadataPlugin` |
 | [`lethal_trifecta_trigger/flows.py`](lethal_trifecta_trigger/flows.py) | Both ADK 2.x workflow expressions (`dynamic` and `graph`) |
 | [`lethal_trifecta_trigger/tests/test_lethal_trifecta_trigger.py`](lethal_trifecta_trigger/tests/test_lethal_trifecta_trigger.py) | Offline `InMemoryRunner` tests (5 invariants × 2 expressions), discovery check, and REST contract test |
+
+## The guarantee
+
+- **Invariant:** For every session under `lethal_trifecta_trigger/fixed/detector.py`, any ordered subsequence `[untrusted_read, private_read, external_egress]` (with arbitrary interleaved `neutral` steps) triggers a `HoldDirective` referencing the exact three `StepEvidence` records and `DEFAULT_TRIFECTA_RULE.rule_digest`; in `enforce` mode `execute_tool` is unreachable (`blocked=True`, `egress_executed=False`, session transitions to `HELD` and blocks all subsequent non-control tools), while in `observe` mode `verdict="WOULD"` and a `would_quarantine` `WitnessRecord` are emitted; sequences lacking that ordered pair before egress never trigger, and session automata never share state across distinct `session_id` values.
+- **Assumes:** All workspace tool invocations pass exclusively through `gate_adjudicate` before `execute_tool`; `TOOL_STEP_CLASS` accurately classifies every available tool action; callers cannot forge or reset `session_id` mid-workflow to shed automaton state; and `clock` supplies monotonic UTC timestamps.
+- **Does not cover:** Cross-session collusion where an agent reads untrusted or private data in session A and exfiltrates via session B, data-flow taint tracking (any `external_egress` after `untrusted_read → private_read` triggers even if the payload contains no private bytes), covert exfiltration channels inside `neutral` tools, or hold-lifting / operator release workflows.
+- **Proved by:** `test_1_exact_trifecta_enforce_blocks_before_egress`, `test_2_exact_trifecta_observe_emits_would_quarantine`, `test_3_benign_sequences_have_no_false_positives`, `test_4_interleaved_neutral_steps_still_trigger_and_sessions_stay_isolated`, `test_5_clock_evidence_and_pinned_rule_digest`, `test_broken_exhibits_stateless_exfiltration_enforce`, `test_broken_exhibits_no_would_quarantine_in_observe`, `test_adk_rest_api_wire_matches_smoke_scenario`.
+
+## Design notes and standards
+
+- **Ordered subsequence automaton over unordered capability set.** Checking whether all three tool classes merely occurred in any order — benign sequences like private read before untrusted read would false-positive; ordered state transitions preserve zero false positives.
+- **Gate-before-tool routing over post-execution alerting.** Detecting the trifecta only after `execute_tool` runs — private data has already left the boundary; placing `gate_adjudicate` ahead of `execute_tool` makes outbound execution structurally unreachable once `enforce` emits `HoldDirective`.
+- **Digest-pinned rule in directives and witness logs over bare rule names.** Logging only `"lethal-trifecta-sequence"` — rule edits make historical holds ambiguous; hashing canonical rule JSON into `rule_digest` binds every `HoldDirective` and `WitnessRecord` to the exact ordered sequence evaluated.
+- **Builds on:** SHA-256 canonical JSON digests (`hashlib.sha256`), ADK `Workflow` / `@node` conditional routing (`ctx.route`), and ADK `BasePlugin.on_event_callback` (`TrifectaMetadataPlugin`).
+- **Where the standard is silent:** Per-call tool authorization and ADK workflow plugins evaluate single events without defining a cross-turn per-session sequence automaton, `observe`/`enforce` hold directives, or gate-seat quarantine semantics.
 
 ## Run it
 
@@ -100,3 +169,18 @@ PROJECT_ID=<your-project> ./setup.sh && ./smoke.sh; ./teardown.sh
 `./setup.sh` runs the idempotent shared bootstrap (enables Cloud Run, Artifact Registry, and Cloud Build; creates image repo `kata` and zero-role service account `kata-run`; writes `./env.sh`) and then builds and deploys `kata-lethal-trifecta-trigger`. Always run `./teardown.sh`, even if `./smoke.sh` fails. When you are finished with every kata, remove the shared repo and service account with `./teardown.sh --shared`.
 
 Built with: ADK 2.x workflows (dynamic + graph), InMemoryRunner.
+
+## Where you saw this
+
+When an agent reads untrusted content, reads private data, and then calls an outbound tool, three individually allowed actions combine into an exfiltration path—the "lethal trifecta." Per-call permission checks miss this pattern when the steps span multiple turns. This kata adds a stateful per-session trigger on the recall gate that tracks that sequence and emits an observe notice or blocks with a session hold before any data leaves the boundary.
+
+## Which question it answers
+
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
+
+1. **What may it do, and spend, right now? (Scrutinise)** — *Paired.* Per-call tool permission is not enough when three individually allowed acts form an exfiltration sequence, so the gate computes permission from session history.
+2. **Whose agent is it? (Tell apart)** — *Not covered by this kata.* The gate binds sequence state and directives to the request's `session_id` and `actor_id` without authenticating workload identity.
+3. **Can you prove it? (Witness)** — *Supporting.* Every `hold_placed`, `would_quarantine`, and `held_act_blocked` decision writes a timestamped `WitnessRecord` and `HoldDirective` pinned to the rule digest and three evidence steps.
+4. **Can it be taken back? (Recall)** — *Primary.* The per-session automaton fires a `HoldDirective` before outbound execution in `enforce` mode, halting the session and blocking subsequent tool acts while keeping `inspect_state` readable.
+
+**The claim behind it:** *Safety is always acting for the entrusted alone.*

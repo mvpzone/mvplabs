@@ -115,6 +115,22 @@ kata-mcp-tools                   (Cloud Run, --functional-type=mcp-server, agent
 
 </details>
 
+## The guarantee
+
+- **Invariant:** For every turn processed by `stock_agent_registry/fixed/registry.py`, the agent contains zero hardcoded tool URLs or tool allowlists, resolves named servers solely through `registry_client`, sends every `tools/list` and `tools/call` through `gateway_transport`, and never reaches an upstream unless the gateway's UAP CEL policy matches the caller's SPIFFE principal, the regional registry's MCP server entry, and either `tools/list` or a tool whose registered toolspec marks `read_only_hint == true`.
+- **Assumes:** Cloud Run ambient networking with `--vpc-egress=all` and an `EgressRouting` created before deploy intercepts all outbound sockets; the Agent Gateway terminates and inspects TLS with a CA trusted by the container and enforces IAP AUTHZ with `failOpen: false`; and the regional Agent Registry entry carries an accurate `toolspec.json` with verified `readOnlyHint` annotations.
+- **Does not cover:** Calls initiated by the MCP server itself (unless it also runs behind the gateway), semantic abuse or data exfiltration inside an allowed read-only tool's arguments or response body, compromised registry entries that mislabel destructive tools as read-only, or immediate revocation within the ~80–120 s UAP propagation window.
+- **Proved by:** `test_v1_policy_is_read_only_by_annotation_and_names_no_tool`, `test_weather_discovers_via_registry_and_allows_tools_list_plus_weather`, `test_delete_profile_allows_tools_list_but_refuses_delete_profile`, `test_unregistered_lookalike_server_refused_by_gateway`, `test_bypass_flags_and_direct_socket_cannot_escape_gateway`, `test_agent_code_contains_no_hardcoded_urls_or_tool_allowlists`, `test_wrong_agent_principal_refused_by_gateway`, `test_gateway_reads_only_its_own_regions_registry`, `test_d9_missing_toolspec_prevents_tool_level_cel_match`, `test_uap_cel_evaluator_and_linter_rules`, `test_cloud_transport_403_is_a_gateway_refusal`, `test_cloud_transport_upstream_status_is_not_a_gateway_refusal`, `test_adk_rest_api_contract_all_three_turns`.
+
+## Design notes and standards
+
+- **Annotation-driven UAP rule over hardcoded tool allowlists.** Listing tool names in agent code or policy — forces redeploys on every catalog change and breaks out-of-process enforcement; matching `mcp_server.tool.annotations.read_only_hint == true` delegates tool classification to the signed regional registry.
+- **Separate toolspec registration over auto-registration alone.** Relying solely on `--functional-type=mcp-server` auto-registration — registers the server without tool metadata so tool-level CEL never matches; registering `toolspec.json` populates the annotations the gateway inspects.
+- **Route unregistered look-alikes through the gateway without an ID token.** Failing only inside the agent process — leaves no independent witness of exfiltration attempts; forwarding without a token lets the gateway refuse with 403 and log the attempt.
+- **Builds on:** Model Context Protocol (MCP) JSON-RPC (`tools/list`, `tools/call`) and tool annotations (`readOnlyHint`), SPIFFE workload principals (`principal://...`), Common Expression Language (CEL) in IAM Unified Access Policies (`iap.googleapis.com/resources.egressViaIAP`), mTLS HTTP CONNECT via Cloud Run ambient networking / Secure Web Proxy, and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** MCP defines tool annotations (`readOnlyHint`) as advisory server-supplied metadata, leaving out-of-process egress enforcement against a verified regional registry and caller workload identity to the platform gateway.
+- **Measured:** On a live Agent Gateway for Cloud Run, `destination.agent_registry.mcp_server.name` holds the bare registry id (`agentregistry-...`, logged as `destination.agent_registry.resource_id`) rather than the documented full resource name and rejects `.startsWith()`/`.endsWith()`, UAP edits propagate in ~80–120 s (routes/bindings up to ~5 min), and only HTTP 403 signals a gateway refusal.
+
 ## Client → tool control
 
 Both ends are Cloud Run services with their own agent identity, both registered in Agent Registry (the caller as an
@@ -314,3 +330,5 @@ Of the four platform questions (in claim order — *What may it do, and spend, r
 2. **Whose agent is it? (Tell apart)** — *Paired.* Cloud Run `--functional-type=agent|mcp-server` inventories both workloads in Agent Registry with their managed identities, binding tool-level UAP rules and `roles/run.invoker` strictly to this agent's SPIFFE principal.
 3. **Can you prove it? (Witness)** — *Supporting.* The regional registry provides an authoritative inventory of deployed agents/tools while the Agent Gateway records every `tools/list` and `tools/call` decision outside the agent.
 4. **Can it be taken back? (Recall)** — *Not the lesson here.* Removing the policy binding, or editing the rule, reaches the gateway in about 80–120 seconds with no change to the agent and no restart.
+
+**The claim behind it:** *Trust is never a property; it is always a computation.*

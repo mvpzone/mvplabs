@@ -39,6 +39,76 @@ This is a **platform kata**: it teaches the managed cloud half of transparent cr
 - **`local`**: runs the agent on your laptop using ADC impersonation of `kata-sam` against **real** Google Cloud Agent Identity Auth Manager (`agentidentitycredentials.googleapis.com`) and the deployed Places echo Cloud Run service (`kata-stock-auth-manager-escrow-echo`) with a synthetic key. Optionally, you MAY point `local` mode at your own Google Maps Places key via `PLACES_URL` and your own Auth Manager provider (`KATA_AUTH_PROVIDER`) — never required, never committed.
 - **`cloud`**: deploys the `fixed` app to Cloud Run as `kata-stock-auth-manager-escrow` running as `kata-sam` (with **zero** API key in its container image, environment variables, or arguments), calling the real Auth Manager and Places echo service.
 
+## The problem
+
+Suppose an operator puts a Maps API key in environment variables so a coffee-finder agent can call Places. In `stock_auth_manager_escrow/broken/escrow.py`, that key lands in session state and debug logs, where a prompt-injected dump or an echoed upstream error exposes it. Even worse, redirecting a call to an attacker host sends the key out, and revoking cloud access has no effect because the local copy keeps working.
+
+## How this kata solves it
+
+- **Flip one custody setting, keep tool code identical.** Switching `CUSTODY` moves key resolution to Auth Manager while keeping the Places tool byte-identical.
+- **Retrieve under the agent's identity.** `MapsKeyResolver` pulls the key from Auth Manager with a 1-hour memory cache, keeping it out of state.
+- **Gate hosts and credential kinds early.** Non-allowlisted hosts and non-escrowable credentials like ADC are refused before Auth Manager is ever called.
+- **Fail closed and scrub responses.** Revoked IAM grants or retrieval errors halt with zero upstream calls, and echoed keys are scrubbed from responses.
+
+## Solution architecture
+
+What runs where in the cloud tier. Every box marked *this kata* is created and removed by `setup.sh` / `teardown.sh`; the echo service runs under the *shared* zero-role service account.
+
+```mermaid
+flowchart TB
+    caller(["You: ADK REST client<br/>smoke.sh"])
+
+    subgraph project["Your Google Cloud project"]
+        subgraph agentsvc["Cloud Run · kata-stock-auth-manager-escrow (this kata)"]
+            agent["ADK agent & Places tool<br/>stock_auth_manager_escrow/fixed/escrow.py"]
+            resolver["Key resolver · 1 h cache<br/>stock_auth_manager_escrow/resolver.py"]
+        end
+
+        prerefused["Refused before retrieval:<br/>unlisted host · non-escrowable kind"]
+
+        subgraph escrow["Agent Identity Auth Manager · this kata"]
+            authmgr[("Auth provider · kata-sam-key<br/>RealAuthManagerClient")]
+            iam{{"IAM check · kata-sam<br/>roles/agentidentity.user"}}
+        end
+
+        revoked["403 fails closed:<br/>revoked IAM · disabled provider"]
+
+        echo["Places echo service · this kata<br/>stock_auth_manager_escrow/echo_server.py"]
+    end
+
+    caller -->|"1 · Places query"| agent
+    agent -->|"2 · resolve key"| resolver
+    resolver -->|"3 · bad host or kind"| prerefused
+    resolver -->|"4 · retrieve as kata-sam"| authmgr
+    authmgr -->|"5 · verify grant"| iam
+    authmgr -.->|"short-lived key"| resolver
+    iam -->|"6 · revoked or error"| revoked
+    agent -->|"6 · X-Goog-Api-Key only"| echo
+```
+
+1. You send a Places query to the deployed Cloud Run agent over the ADK REST API.
+2. The byte-identical Places tool asks the resolver to validate the call and supply the API key.
+3. Any unlisted target host or non-escrowable credential kind like ADC is refused immediately before Auth Manager is contacted.
+4. On a cache miss or refresh, the resolver calls Auth Manager under the agent's own `kata-sam` identity.
+5. Auth Manager verifies that `kata-sam` holds `roles/agentidentity.user` on provider `kata-sam-key` before releasing the key to resolver memory.
+6. Revoked grants or retrieval errors fail closed with zero upstream calls; allowed calls send only `X-Goog-Api-Key` to the echo service and scrub responses.
+
+## The guarantee
+
+- **Invariant:** For every call through `stock_auth_manager_escrow/fixed/escrow.py` (`CUSTODY = "auth_manager"`), `MapsKeyResolver` ignores ambient env vars and never writes secrets to `session.state`, agent context, or ADK events; refuses non-escrowable credential kinds (`adc`, `service_account`, `impersonated_sa`) and non-allowlisted hosts before contacting Auth Manager; fails closed to `""` with zero upstream calls on any retrieval error or revocation; sends only `X-Goog-Api-Key` (never mixed with `Authorization` or `X-API-Key`); and scrubs echoed secrets from response headers and bodies.
+- **Assumes:** Auth Manager enforces `roles/agentidentity.user` on provider `kata-sam-key` for `kata-sam` and keeps provider keys encrypted at rest; the agent process memory is not compromised while the resolver holds the key for its 1 h cache window or active request; the clock governing cache expiry is monotonic; and `allowed_host` matches the legitimate Places endpoint.
+- **Does not cover:** In-process memory scraping or arbitrary code execution inside the agent container (use an out-of-process proxy as in `credential_escrow_proxy`), revocation latency during the up-to-1 h in-memory cache TTL unless `force_refresh` or cache eviction occurs, or key leakage via side channels like query-pattern timing.
+- **Proved by:** `test_1_places_lookup_tool_source_is_byte_identical_across_variants`, `test_2_places_lookup_sends_only_x_goog_api_key_with_zero_leaks`, `test_3_one_hour_cache_reuses_within_ttl_and_rereads_on_rotation`, `test_4_fail_closed_to_empty_string_on_retrieval_error_never_stale_local_copy`, `test_5_non_escrowable_credential_kinds_refused_loudly`, `test_6_prompt_injected_dump_exposes_zero_secret`, `test_7_upstream_error_and_echoed_headers_are_scrubbed`, `test_8_non_allowlisted_host_refused_before_auth_manager_call`, `test_9_iam_binding_revocation_refuses_next_call_without_restart`, `test_10_deleted_and_disabled_provider_refuse_next_call_without_restart`, `test_12_real_rest_clients_wire_format_and_x_goog_api_key_only`, `test_13_echo_server_validates_x_goog_api_key_and_rejects_mixed_auth_400`, `test_15_adk_rest_api_smoke_contract`.
+
+## Design notes and standards
+
+- **Single `CUSTODY` switch with byte-identical tool code over rewriting tools per backend.** Rewriting `places_lookup` to call Auth Manager directly — couples business logic to custody plumbing and invites drift; isolating resolution in `MapsKeyResolver` keeps tool source byte-identical across variants.
+- **Fail closed to `""` on retrieval error over serving a stale key.** Falling back to expired cache or local env — turns IAM revocation or provider disable into a silent bypass; returning `""` halts egress with zero upstream calls.
+- **Pre-retrieval host allow-listing and loud refusal of non-escrowable kinds.** Retrieving first or silently passing ADC/service-account credentials — wastes escrow calls and masks misconfiguration; rejecting unlisted hosts and non-escrowable kinds up front stops exfiltration before a key enters memory.
+- **Builds on:** Google Cloud Agent Identity Auth Manager REST API (`credentials:retrieve`), Google Cloud IAM (`roles/agentidentity.user`, `google-auth` ADC service-account impersonation), Cloud Run `X-Serverless-Authorization` separation, Google Maps Places API v1 (`POST /v1/places:searchText`, `X-Goog-Api-Key`), and ADK `Workflow` / `@node` events.
+- **Where the standard is silent:** Auth Manager handles cloud-side key custody and IAM gating, but leaves pre-retrieval host allow-listing, fail-closed cache expiry semantics, single-header `X-Goog-Api-Key` hygiene, and scrubbing echoed keys from ADK session state and events to the resolver.
+- **Measured:** In live Cloud Run smoke runs, Cloud Run IAM uses `X-Serverless-Authorization` so `Authorization` is never mixed with `X-Goog-Api-Key`, deleted Auth Manager providers remain in a 30-day soft-delete state requiring `undelete` on re-setup, and removing `roles/agentidentity.user` causes the next refresh on the untouched service to fail closed with `403 permission_denied`.
+
 ## Transparent escrow: ONE setting, zero tool changes
 
 | Setting | Variant | What happens |
@@ -178,11 +248,17 @@ Prerequisites (enabled once in the project outside the kata): `agentidentity.goo
 | Strict `X-Goog-Api-Key` header discipline | — | Outbound Places calls send ONLY `X-Goog-Api-Key` (no `Authorization` or `X-API-Key` alongside); Places echo enforces HTTP `400` on mixed auth headers |
 | Independent control-plane revocation | — | Live `remove-iam-policy-binding` (and disable/delete provider) failing closed with `permission_denied` without restarting the agent |
 
+## Where you saw this
+
+When an agent tool such as `places_lookup` needs an external API key, storing that key in code, environment variables, or session state leaves it exposed and hard to revoke. This kata uses managed credential escrow so one custody setting switches the tool to retrieve the key under the agent's own identity without rewriting tool code. The raw secret stays out of prompts and logs, and revoking access becomes an independent control-plane action that takes effect without restarting the agent.
+
 ## Which question it answers
 
-Of the four platform questions (in claim order):
+Of the four platform questions (in claim order — *What may it do, and spend, right now?* · *Whose agent is it?* · *Can you prove it?* · *Can it be taken back?*):
 
 1. **What may it do, and spend, right now? (Scrutinise)** — *Paired.* Exact host allow-listing runs before any credential retrieval, non-escrowable kinds are refused loudly, outbound requests send only `X-Goog-Api-Key`, and response scrubbing stops echoed keys from re-entering the transcript or session state.
 2. **Whose agent is it? (Tell apart)** — *Paired.* Auth Manager authorizes `retrieveCredentials` against the agent's own least-privilege identity (`kata-sam`), never an ambient developer credential or static key in `.env`.
-3. Can you prove it? (Witness)
-4. **Can it be taken back? (Recall)** — *Primary (together with the conditional Credential seam).* Removing a single IAM binding (`roles/agentidentity.user`) or deleting the provider makes subsequent refreshes fail closed to `""` (`permission_denied`) without touching or restarting the agent.
+3. **Can you prove it? (Witness)** — *Not covered by this kata.* Independent attestation of escrowed retrievals and outbound calls would be covered by an external witness rather than the resolver's local audit tail.
+4. **Can it be taken back? (Recall)** — *Primary.* Removing a single IAM binding (`roles/agentidentity.user`) or deleting the provider makes subsequent refreshes fail closed to `""` (`permission_denied`) without touching or restarting the agent.
+
+**The claim behind it:** *Safety is always acting for the entrusted alone.*
