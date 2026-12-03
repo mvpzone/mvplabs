@@ -129,12 +129,16 @@ def _cn_of(name: x509.Name) -> str:
     return str(attrs[0].value) if attrs else ""
 
 
-def _first_san_uri(cert: x509.Certificate) -> str | None:
+def _san_uris(cert: x509.Certificate) -> list[str]:
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
-        return None
-    uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+        return []
+    return list(san.get_values_for_type(x509.UniformResourceIdentifier))
+
+
+def _first_san_uri(cert: x509.Certificate) -> str | None:
+    uris = _san_uris(cert)
     return uris[0] if uris else None
 
 
@@ -186,10 +190,6 @@ class KataCA:
                 critical=True,
             )
             .add_extension(
-                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),
-                critical=False,
-            )
-            .add_extension(
                 x509.SubjectKeyIdentifier.from_public_key(self._root_key.public_key()),
                 critical=False,
             )
@@ -220,10 +220,6 @@ class KataCA:
                     decipher_only=False,
                 ),
                 critical=True,
-            )
-            .add_extension(
-                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),
-                critical=False,
             )
             .add_extension(
                 x509.SubjectKeyIdentifier.from_public_key(
@@ -291,7 +287,7 @@ class KataCA:
                 x509.KeyUsage(
                     digital_signature=True,
                     content_commitment=False,
-                    key_encipherment=True,
+                    key_encipherment=False,
                     data_encipherment=False,
                     key_agreement=False,
                     key_cert_sign=False,
@@ -302,7 +298,9 @@ class KataCA:
                 critical=True,
             )
             .add_extension(
-                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),
+                x509.ExtendedKeyUsage(
+                    [ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH]
+                ),
                 critical=False,
             )
             .add_extension(
@@ -450,11 +448,24 @@ def verify_svid_chain(
             f"Certificate CN={_cn_of(leaf.subject)!r} does not chain to a trusted anchor",
         )
 
+    uris = _san_uris(leaf)
+    if len(uris) > 1:
+        raise SvidValidationError(
+            "chain_verification_failed",
+            f"Leaf SVID must carry at most one URI SAN, got {len(uris)}",
+        )
+    if len(uris) == 1 and not uris[0].startswith("spiffe://"):
+        raise SvidValidationError(
+            "chain_verification_failed",
+            f"Leaf URI SAN must start with 'spiffe://', got {uris[0]!r}",
+        )
+    san_uri = uris[0] if uris else None
+
     fp = base64.b64encode(leaf.fingerprint(hashes.SHA256())).decode("ascii")
     return VerifiedX509Assertion(
         subject_cn=_cn_of(leaf.subject),
         issuer_cn=_cn_of(leaf.issuer),
-        san_uri=_first_san_uri(leaf),
+        san_uri=san_uri,
         sha256_fingerprint_b64=fp,
         not_before=leaf.not_valid_before_utc,
         not_after=leaf.not_valid_after_utc,

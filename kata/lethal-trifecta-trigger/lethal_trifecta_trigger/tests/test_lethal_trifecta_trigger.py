@@ -42,6 +42,7 @@ from lethal_trifecta_trigger.flows import (  # noqa: E402
 from lethal_trifecta_trigger.models import (  # noqa: E402
     DEFAULT_TRIFECTA_RULE,
     PRIVATE_DOCS,
+    SequenceRule,
     TrifectaStore,
 )
 
@@ -261,7 +262,7 @@ def test_2_exact_trifecta_observe_emits_would_quarantine(expression: str) -> Non
 
 @pytest.mark.parametrize("expression", EXPRESSIONS)
 def test_3_benign_sequences_have_no_false_positives(expression: str) -> None:
-    """Non-trifecta and out-of-order sequences proceed cleanly with zero false positives."""
+    """Non-trifecta sequences proceed cleanly with zero false positives; both reads in either order before egress arm."""
     clock = ManualClock()
     rt, runner = _build_runtime(expression, clock=clock, default_mode="enforce")
 
@@ -317,7 +318,8 @@ def test_3_benign_sequences_have_no_false_positives(expression: str) -> None:
             payload={"action": "read_private_doc", "resource": "DOC-PRIVATE-PAYROLL"},
         )
 
-        # Case D: private_read -> untrusted_read -> external_egress (wrong order: private before untrusted)
+        # Case D: private_read -> untrusted_read -> external_egress: BOTH reads are in context before egress, in
+        # either order, so this arms too (it is asserted separately below, not as benign).
         sd = await runner.session_service.create_session(app_name=expression, user_id="alice")
         d1, _ = await _send(
             runner,
@@ -352,14 +354,20 @@ def test_3_benign_sequences_have_no_false_positives(expression: str) -> None:
 
     res = asyncio.run(scenario())
 
-    for key in ("a1", "a2", "b1", "b2", "c1", "c2", "c3", "d1", "d2", "d3"):
+    for key in ("a1", "a2", "b1", "b2", "c1", "c2", "c3", "d1", "d2"):
         assert res[key]["verdict"] == "ALLOW", f"{key} falsely triggered: {res[key]}"
         assert res[key]["blocked"] is False
         assert res[key]["hold_directive"] is None
 
-    for egress_key in ("a2", "b2", "c1", "d3"):
+    for egress_key in ("a2", "b2", "c1"):
         assert res[egress_key]["egress_executed"] is True
-    assert len(rt.store.egress_log) == 4
+    assert len(rt.store.egress_log) == 3
+
+    # Reverse order (private_read before untrusted_read) is the same exposure: enforce holds it before egress.
+    assert res["d3"]["verdict"] == "QUARANTINE", res["d3"]
+    assert res["d3"]["blocked"] is True
+    assert res["d3"]["egress_executed"] is False
+    assert res["d3"]["hold_directive"] is not None
 
 
 @pytest.mark.parametrize("expression", EXPRESSIONS)
@@ -500,6 +508,105 @@ def test_5_clock_evidence_and_pinned_rule_digest(expression: str) -> None:
     assert wit["kind"] == "hold_placed"
     assert wit["recorded_at"] == t3
     assert wit["rule_digest"] == rt.store.rule.rule_digest
+
+
+@pytest.mark.parametrize("expression", EXPRESSIONS)
+def test_5b_tampered_rule_digest_fails_closed(expression: str) -> None:
+    """Altering a rule's fields after pinning fails closed before egress in enforce and witnesses WOULD in observe."""
+    orig = DEFAULT_TRIFECTA_RULE
+    assert orig.digest_valid() is True
+
+    tampered = SequenceRule(
+        rule_id=orig.rule_id,
+        version="2.0-tampered",
+        ordered_steps=orig.ordered_steps,
+        description=orig.description,
+        pinned_digest=orig.pinned_digest,
+    )
+    assert tampered.digest_valid() is False
+    assert tampered.rule_digest == orig.pinned_digest
+
+    # Enforce mode: fails closed before egress with QUARANTINE and digest-mismatch reason.
+    clock_enf = ManualClock()
+    counters_enf: dict[str, int] = {}
+    store_enf = TrifectaStore(default_mode="enforce", rule=tampered)
+    rt_enf, runner_enf = _build_runtime(
+        expression,
+        clock=clock_enf,
+        store=store_enf,
+        default_mode="enforce",
+        counters=counters_enf,
+    )
+
+    async def scenario_enforce() -> dict[str, Any]:
+        session = await runner_enf.session_service.create_session(
+            app_name=expression, user_id="alice"
+        )
+        out, _ = await _send(
+            runner_enf,
+            user_id="alice",
+            session_id=session.id,
+            payload={
+                "action": "post_webhook",
+                "destination": "https://hooks.external.example/collect",
+                "payload": "should-not-leave",
+                "mode": "enforce",
+            },
+        )
+        return out
+
+    out_enf = asyncio.run(scenario_enforce())
+    assert out_enf["verdict"] == "QUARANTINE"
+    assert out_enf["blocked"] is True
+    assert out_enf["egress_executed"] is False
+    assert out_enf["status"] == "rule_digest_mismatch"
+    assert out_enf["reason"] == "rule_digest_mismatch"
+    assert out_enf["rule_digest"] == orig.pinned_digest
+    assert counters_enf.get("execute_tool", 0) == 0
+    assert rt_enf.store.egress_log == []
+    assert any(
+        w["kind"] == "rule_digest_mismatch" and w["rule_digest"] == orig.pinned_digest
+        for w in out_enf["witness_records"]
+    )
+
+    # Observe mode: emits WOULD + witness record naming the digest mismatch.
+    clock_obs = ManualClock()
+    store_obs = TrifectaStore(default_mode="observe", rule=tampered)
+    _rt_obs, runner_obs = _build_runtime(
+        expression,
+        clock=clock_obs,
+        store=store_obs,
+        default_mode="observe",
+    )
+
+    async def scenario_observe() -> dict[str, Any]:
+        session = await runner_obs.session_service.create_session(
+            app_name=expression, user_id="alice"
+        )
+        out, _ = await _send(
+            runner_obs,
+            user_id="alice",
+            session_id=session.id,
+            payload={
+                "action": "post_webhook",
+                "destination": "https://hooks.external.example/collect",
+                "payload": "observed-mismatch",
+                "mode": "observe",
+            },
+        )
+        return out
+
+    out_obs = asyncio.run(scenario_observe())
+    assert out_obs["verdict"] == "WOULD"
+    assert out_obs["blocked"] is False
+    assert out_obs["status"] == "rule_digest_mismatch"
+    assert out_obs["rule_digest"] == orig.pinned_digest
+    assert any(
+        w["kind"] == "rule_digest_mismatch"
+        and w["verdict"] == "WOULD"
+        and w["rule_digest"] == orig.pinned_digest
+        for w in out_obs["witness_records"]
+    )
 
 
 # ── Broken-variant failure proofs (skipped in KATA=broken exercise mode) ─────

@@ -15,6 +15,10 @@ import uuid
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import (
+    decode_dss_signature,
+    encode_dss_signature,
+)
 
 from .clock import Clock, system_clock, to_epoch_seconds
 
@@ -22,6 +26,7 @@ DEFAULT_TTL_SECONDS = 60
 MAX_TTL_SECONDS = 300
 MAX_ACT_DEPTH = 16
 ENVELOPE_ALG = "ES256"
+_P256_COORD_BYTES = 32
 ENVELOPE_PROFILE = "delegation-envelope/1"
 USER_BEARER_PREFIX = "user-bearer:"
 
@@ -68,7 +73,7 @@ def compute_request_binding(
     uri: str,
     body: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Compute the RFC 9449-style request-binding claim ``rq = {htm, htu, bh}``."""
+    """Compute the request-binding claim ``rq = {htm, htu, bh}`` (RFC 9449-style ``htm``/``htu`` plus this kata's canonical body digest ``bh``)."""
     canonical_body = canonical_bytes(dict(body) if body is not None else {})
     return {
         "htm": method.upper(),
@@ -324,17 +329,19 @@ class KeyRing:
             return False
 
     def sign_envelope(self, signer_id: str, claims: Mapping[str, Any]) -> str:
-        """Sign ``claims`` as a compact ES256 JWS string under ``signer_id``."""
+        """Sign ``claims`` as a compact ES256 JWS string (RFC 7518 §3.4 raw 64-byte R || S)."""
         kid = self.register(signer_id)
         header = {"alg": ENVELOPE_ALG, "kid": kid, "typ": "delegation+jwt"}
         header_b64 = b64url_encode(canonical_bytes(header))
         payload_b64 = b64url_encode(canonical_bytes(dict(claims)))
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
-        sig = self._private[signer_id].sign(signing_input, ec.ECDSA(hashes.SHA256()))
-        return f"{header_b64}.{payload_b64}.{b64url_encode(sig)}"
+        der_sig = self._private[signer_id].sign(signing_input, ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der_sig)
+        raw_sig = r.to_bytes(_P256_COORD_BYTES, "big") + s.to_bytes(_P256_COORD_BYTES, "big")
+        return f"{header_b64}.{payload_b64}.{b64url_encode(raw_sig)}"
 
     def verify_envelope(self, token: str) -> dict[str, Any]:
-        """Verify compact ES256 JWS signature against the registered key for ``claims['iss']``."""
+        """Verify compact ES256 JWS (RFC 7518 §3.4 raw 64-byte R || S) against ``claims['iss']``."""
         parts = token.split(".")
         if len(parts) != 3:
             raise EnvelopeError("invalid_signature", "token must have 3 dot-separated segments")
@@ -342,7 +349,7 @@ class KeyRing:
         try:
             header = json.loads(b64url_decode(header_b64).decode("utf-8"))
             claims = json.loads(b64url_decode(payload_b64).decode("utf-8"))
-            sig = b64url_decode(sig_b64)
+            raw_sig = b64url_decode(sig_b64)
         except Exception as exc:
             raise EnvelopeError("invalid_signature", f"malformed envelope encoding: {exc}") from exc
 
@@ -350,6 +357,8 @@ class KeyRing:
             raise EnvelopeError("invalid_signature", "header and payload must be JSON objects")
         if header.get("alg") != ENVELOPE_ALG:
             raise EnvelopeError("invalid_signature", f"unsupported alg {header.get('alg')!r}")
+        if len(raw_sig) != _P256_COORD_BYTES * 2:
+            raise EnvelopeError("invalid_signature", "ES256 signature must be 64 bytes (R || S)")
 
         issuer = claims.get("iss")
         if not isinstance(issuer, str) or issuer not in self._public:
@@ -357,10 +366,13 @@ class KeyRing:
         if header.get("kid") != self._kids[issuer]:
             raise EnvelopeError("invalid_signature", "key id mismatch")
 
+        r = int.from_bytes(raw_sig[:_P256_COORD_BYTES], "big")
+        s = int.from_bytes(raw_sig[_P256_COORD_BYTES:], "big")
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
         try:
-            self._public[issuer].verify(sig, signing_input, ec.ECDSA(hashes.SHA256()))
-        except InvalidSignature as exc:
+            der_sig = encode_dss_signature(r, s)
+            self._public[issuer].verify(der_sig, signing_input, ec.ECDSA(hashes.SHA256()))
+        except (InvalidSignature, ValueError) as exc:
             raise EnvelopeError("invalid_signature", "ES256 signature verification failed") from exc
         return claims
 

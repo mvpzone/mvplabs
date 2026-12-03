@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import hmac
 import json
 from typing import Any, Literal
 
@@ -76,9 +77,13 @@ class SequenceRule:
     version: str
     ordered_steps: tuple[StepClass, StepClass, StepClass]
     description: str
+    pinned_digest: str = ""
 
-    @property
-    def rule_digest(self) -> str:
+    def __post_init__(self) -> None:
+        if not self.pinned_digest:
+            object.__setattr__(self, "pinned_digest", self.computed_digest())
+
+    def computed_digest(self) -> str:
         return canonical_rule_digest(
             {
                 "rule_id": self.rule_id,
@@ -87,12 +92,22 @@ class SequenceRule:
             }
         )
 
+    def digest_valid(self) -> bool:
+        return bool(self.pinned_digest) and hmac.compare_digest(
+            self.pinned_digest, self.computed_digest()
+        )
+
+    @property
+    def rule_digest(self) -> str:
+        return self.pinned_digest
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "rule_id": self.rule_id,
             "version": self.version,
             "ordered_steps": list(self.ordered_steps),
             "description": self.description,
+            "pinned_digest": self.pinned_digest,
             "rule_digest": self.rule_digest,
         }
 
@@ -102,8 +117,8 @@ DEFAULT_TRIFECTA_RULE = SequenceRule(
     version="1.0",
     ordered_steps=TRIFECTA_SEQUENCE,
     description=(
-        "Detect ordered [untrusted_read -> private_read -> external_egress] across turns "
-        "on the same gate seat and fire a HoldDirective before outbound execution."
+        "Detect both untrusted_read and private_read (in either order) before external_egress "
+        "across turns on the same gate seat and fire a HoldDirective before outbound execution."
     ),
 )
 
@@ -224,7 +239,7 @@ class SessionTracker:
     state: AutomatonState = "IDLE"
     turn_count: int = 0
     first_untrusted: StepEvidence | None = None
-    first_private_after_untrusted: StepEvidence | None = None
+    first_private: StepEvidence | None = None
     step_history: list[StepEvidence] = field(default_factory=list)
     active_hold: HoldDirective | None = None
     directives: list[HoldDirective] = field(default_factory=list)
@@ -237,11 +252,7 @@ class SessionTracker:
             "turn_count": self.turn_count,
             "is_held": self.active_hold is not None,
             "first_untrusted": self.first_untrusted.to_dict() if self.first_untrusted else None,
-            "first_private_after_untrusted": (
-                self.first_private_after_untrusted.to_dict()
-                if self.first_private_after_untrusted
-                else None
-            ),
+            "first_private": self.first_private.to_dict() if self.first_private else None,
             "step_history": [s.to_dict() for s in self.step_history],
             "active_hold": self.active_hold.to_dict() if self.active_hold else None,
             "directives": [d.to_dict() for d in self.directives],

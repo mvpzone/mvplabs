@@ -35,9 +35,9 @@ Exact verification command (run from this kata folder):
 uv run pytest -q
 ```
 
-Expected result on the `fixed` variant: **`24 passed, 16 skipped`** (covering both `dynamic` and `graph` workflow expressions, X.509 chain and attribute-condition enforcement, local PKI permissions, cloud-mode metadata adapter, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`40 passed`**).
+Expected result on the `fixed` variant: **`25 passed, 16 skipped`** (covering both `dynamic` and `graph` workflow expressions, X.509 chain and attribute-condition enforcement, local PKI permissions, cloud-mode metadata adapter, `AgentLoader` discovery, and the offline ADK REST API contract). Broken-variant self-checks are skipped by default; maintainers run `KATA_SELFCHECK=1 uv run pytest -q` (**`41 passed`**).
 
-Expected result on the untouched `broken` variant (`KATA=broken uv run pytest -q`): **`20 failed, 4 passed, 16 skipped`** — every workload-identity invariant fails for the documented reason.
+Expected result on the untouched `broken` variant (`KATA=broken uv run pytest -q`): **`20 failed, 5 passed, 16 skipped`** — every workload-identity invariant fails for the documented reason.
 
 ## The exercise
 
@@ -53,7 +53,7 @@ Make every failing test pass by implementing the workload-identity primitive in 
 2. In `exchange_workload_identity`, refuse `user_bearer` and `downloaded_sa_key` even if called directly; in `offline` mode send the public certificate chain (never the private key) to `sts.exchange_mtls(...)` and fail closed on any STS error instead of falling back to the user's token; verify the returned token carries `token_kind == "federated_spiffe"` and `spiffe_id == request.expected_spiffe_id`.
 3. In `read_bucket_as_workload`, refuse missing tokens, `user-bearer:` tokens (`user_token_refused`), and `sa-key-json:` tokens (`downloaded_sa_key_refused`) before calling `storage.list_objects(...)`, and preserve the verified `token_kind` on the returned result.
 
-When your implementation in `broken/identity.py` is complete, `KATA=broken uv run pytest -q` will pass with zero failures (`24 passed, 16 skipped`).
+When your implementation in `broken/identity.py` is complete, `KATA=broken uv run pytest -q` will pass with zero failures (`25 passed, 16 skipped`).
 
 ## Local + cloud tier
 

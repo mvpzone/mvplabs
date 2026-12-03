@@ -18,15 +18,15 @@ Run all commands from this folder:
 ```bash
 # Reference implementation (fixed)
 uv run pytest -q
-# Expected: 28 passed, 22 skipped
+# Expected: 29 passed, 22 skipped
 
 # Author self-checks (tests named *broken* are skipped unless KATA_SELFCHECK=1)
 KATA_SELFCHECK=1 uv run pytest -q
-# Expected: 50 passed
+# Expected: 51 passed
 
 # Exercise starting point (broken)
 KATA=broken uv run pytest -q
-# Expected at start: 24 failed, 4 passed, 22 skipped
+# Expected at start: 24 failed, 5 passed, 22 skipped
 
 # Interactive web UI (or pass delegation_hop_envelope/apps for dynamic + graph)
 uv run adk web .
@@ -34,7 +34,7 @@ uv run adk web .
 
 ## The exercise
 
-Implement the per-hop conditional delegation envelope in `delegation_hop_envelope/broken/envelope.py` until `KATA=broken uv run pytest -q` passes (`28 passed, 22 skipped`, 0 failed):
+Implement the per-hop conditional delegation envelope in `delegation_hop_envelope/broken/envelope.py` until `KATA=broken uv run pytest -q` passes (`29 passed, 22 skipped`, 0 failed):
 
 1. Refuse forwarded user bearer tokens (`user-bearer:...`) and always mint a fresh ES256-signed per-hop envelope.
 2. Bind `aud` to the single target callee and `rq = {htm, htu, bh}` to the exact HTTP method, URI, and canonical request body digest.

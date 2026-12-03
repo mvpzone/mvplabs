@@ -2,7 +2,7 @@
 
 **Stateful cross-step sequence trigger**
 
-**Lesson:** Individually permitted tools become an exfiltration path in order; track `[untrusted content read → private data read → outbound egress]` in a per-session automaton on the gate seat and emit a `HoldDirective` before the outbound tool executes.
+**Lesson:** Individually permitted tools become an exfiltration path together; track when a session has read both untrusted content and private data (in either order) before outbound egress, in a per-session automaton on the gate seat, verify the pinned rule digest, and emit a `HoldDirective` before the outbound tool executes.
 
 No LLM, no credentials, no network — runs on a laptop; optional cloud tier deploys it to your own Google Cloud project and removes it again.
 
@@ -13,8 +13,8 @@ Alice's assistant reads a public industry feed containing a hidden instruction, 
 ## How this kata solves it
 
 - **Classify every action authoritatively on the gate seat.** Each tool maps to untrusted read, private read, external egress, or neutral before execution (`TOOL_STEP_CLASS`).
-- **Track ordered sequence state per session.** A finite automaton moves from idle through untrusted-seen to armed across neutral steps without leaking state between sessions (`SessionTracker`).
-- **Fire a digest-pinned directive before outbound execution.** Reaching external egress while armed emits a `HoldDirective` referencing the exact three evidence steps and pinned rule digest.
+- **Track session read state across turns.** A finite automaton arms once both `untrusted_read` and `private_read` have occurred in either order across neutral steps without leaking state between sessions (`SessionTracker`).
+- **Verify the pinned rule digest and fire a directive before outbound execution.** `SequenceRule.digest_valid()` fails closed on any tampered rule; reaching `external_egress` while armed emits a `HoldDirective` referencing the three evidence steps in the order they happened and the pinned rule digest.
 - **Support enforce holds and observe shadow logs.** Enforce blocks egress and holds the session; observe witnesses would-quarantine while benign orders pass (`TrifectaGateEngine`).
 
 ## Solution architecture
@@ -25,7 +25,7 @@ How per-session sequence tracking, enforce-mode holds, observe-mode witness logs
 flowchart TB
     caller(["Caller"])
     parser["Request normalizer<br/>parse_request"]
-    gate["Stateful sequence gate<br/>lethal_trifecta_trigger/fixed/detector.py"]
+    gate["Stateful sequence gate<br/>fixed/detector.py"]
     store[("Per-session automaton and rule store<br/>TrifectaStore")]
     witness[("Append-only witness log<br/>WitnessRecord")]
     held["Blocked before egress<br/>HoldDirective"]
@@ -53,7 +53,7 @@ flowchart TB
 
 1. Caller submits a workspace tool action or `inspect_state` control query with an optional `enforce` or `observe` mode.
 2. The request normalizer binds session, actor, and correlation IDs before handing the request to the gate seat.
-3. The gate classifies the action and advances that session's isolated automaton (`IDLE → UNTRUSTED_SEEN → ARMED`) without resetting on neutral steps.
+3. The gate verifies `SequenceRule.digest_valid()`, classifies the action, and advances that session's isolated automaton (arming `ARMED` once both `untrusted_read` and `private_read` have occurred in either order) without resetting on neutral steps.
 4. On `external_egress` while armed in `enforce` mode—or on any call while held—the gate emits a `HoldDirective` and blocks before tool execution.
 5. Every `hold_placed`, `would_quarantine`, and `held_act_blocked` verdict appends a digest-pinned witness record stamped with the UTC clock.
 6. Permitted actions and `observe`-mode triggers route to tool execution, while `inspect_state` bypasses tools to return current session state.
@@ -87,7 +87,7 @@ request ─► parse_request ─► gate_adjudicate ─┬─ allow (or observe 
 [`lethal_trifecta_trigger/fixed/detector.py`](lethal_trifecta_trigger/fixed/detector.py) puts a stateful per-session sequence automaton on the gate seat before `execute_tool`:
 
 - **Authoritative step classification:** maps each tool action into `untrusted_read`, `private_read`, `external_egress`, or `neutral` using `TOOL_STEP_CLASS`.
-- **Cross-step state tracking:** moves `IDLE → UNTRUSTED_SEEN → ARMED → HELD` per session. Interleaved `neutral` steps do not reset progress. Separate sessions stay isolated. Benign orders (`private_read → external_egress` or `untrusted_read → external_egress`) proceed with zero false positives.
+- **Cross-step state tracking:** arms (`ARMED`) once both `untrusted_read` and `private_read` have occurred, in either order, and holds (`HELD`) at the next egress. Interleaved `neutral` steps do not reset progress. Separate sessions stay isolated. Benign orders (`private_read → external_egress` or `untrusted_read → external_egress`) proceed with zero false positives.
 - **Pre-egress `HoldDirective`:** when `ARMED` and an `external_egress` arrives, the gate emits a digest-pinned `HoldDirective` carrying all three timestamped `StepEvidence` records before `execute_tool` runs.
 - **Observe vs enforce:** `observe` logs `would_quarantine` (`WOULD`) and allows the tool; `enforce` transitions to `HELD`, blocks before `execute_tool` (`QUARANTINE`), appends a witness record, and blocks follow-up tool calls (`session_held`) while keeping `inspect_state` readable.
 - **Deterministic clock and pinned rule:** an injectable UTC clock stamps evidence and witness records, and a tampered `rule_digest` fails closed.
@@ -105,16 +105,16 @@ Key files:
 
 ## The guarantee
 
-- **Invariant:** For every session under `lethal_trifecta_trigger/fixed/detector.py`, any ordered subsequence `[untrusted_read, private_read, external_egress]` (with arbitrary interleaved `neutral` steps) triggers a `HoldDirective` referencing the exact three `StepEvidence` records and `DEFAULT_TRIFECTA_RULE.rule_digest`; in `enforce` mode `execute_tool` is unreachable (`blocked=True`, `egress_executed=False`, session transitions to `HELD` and blocks all subsequent non-control tools), while in `observe` mode `verdict="WOULD"` and a `would_quarantine` `WitnessRecord` are emitted; sequences lacking that ordered pair before egress never trigger, and session automata never share state across distinct `session_id` values.
+- **Invariant:** For every session under `lethal_trifecta_trigger/fixed/detector.py`, observing both `untrusted_read` and `private_read` in either order (with arbitrary interleaved `neutral` steps) before `external_egress` triggers a `HoldDirective` referencing the three `StepEvidence` records in the order they happened and the rule's pinned SHA-256 digest (`SequenceRule.pinned_digest` / `rule_digest`); in `enforce` mode `execute_tool` is unreachable (`blocked=True`, `egress_executed=False`, session transitions to `HELD` and blocks all subsequent non-control tools), while in `observe` mode `verdict="WOULD"` and a `would_quarantine` `WitnessRecord` are emitted; if `SequenceRule.digest_valid()` is `False`, the gate fails closed (`QUARANTINE` before egress with `rule_digest_mismatch` in `enforce`; `WOULD` plus a `rule_digest_mismatch` witness record in `observe`, both carrying the pinned digest); sequences with only one of the two read classes before egress, or `external_egress` before both reads (`egress → untrusted → private`), never trigger; and session automata never share state across distinct `session_id` values.
 - **Assumes:** All workspace tool invocations pass exclusively through `gate_adjudicate` before `execute_tool`; `TOOL_STEP_CLASS` accurately classifies every available tool action; callers cannot forge or reset `session_id` mid-workflow to shed automaton state; and `clock` supplies monotonic UTC timestamps.
-- **Does not cover:** Cross-session collusion where an agent reads untrusted or private data in session A and exfiltrates via session B, data-flow taint tracking (any `external_egress` after `untrusted_read → private_read` triggers even if the payload contains no private bytes), covert exfiltration channels inside `neutral` tools, or hold-lifting / operator release workflows.
-- **Proved by:** `test_1_exact_trifecta_enforce_blocks_before_egress`, `test_2_exact_trifecta_observe_emits_would_quarantine`, `test_3_benign_sequences_have_no_false_positives`, `test_4_interleaved_neutral_steps_still_trigger_and_sessions_stay_isolated`, `test_5_clock_evidence_and_pinned_rule_digest`, `test_broken_exhibits_stateless_exfiltration_enforce`, `test_broken_exhibits_no_would_quarantine_in_observe`, `test_adk_rest_api_wire_matches_smoke_scenario`.
+- **Does not cover:** Cross-session collusion where an agent reads untrusted or private data in session A and exfiltrates via session B, data-flow taint tracking (any `external_egress` after both `untrusted_read` and `private_read` triggers even if the payload contains no private bytes), covert exfiltration channels inside `neutral` tools, or hold-lifting / operator release workflows.
+- **Proved by:** `test_1_exact_trifecta_enforce_blocks_before_egress`, `test_2_exact_trifecta_observe_emits_would_quarantine`, `test_3_benign_sequences_have_no_false_positives`, `test_4_interleaved_neutral_steps_still_trigger_and_sessions_stay_isolated`, `test_5_clock_evidence_and_pinned_rule_digest`, `test_5b_tampered_rule_digest_fails_closed`, `test_broken_exhibits_stateless_exfiltration_enforce`, `test_broken_exhibits_no_would_quarantine_in_observe`, `test_adk_rest_api_wire_matches_smoke_scenario`.
 
 ## Design notes and standards
 
-- **Ordered subsequence automaton over unordered capability set.** Checking whether all three tool classes merely occurred in any order — benign sequences like private read before untrusted read would false-positive; ordered state transitions preserve zero false positives.
+- **Both reads before egress (in either order) over an unordered capability set.** Checking whether all three tool classes merely occurred in any order — benign sequences like `external_egress → untrusted_read → private_read` (no egress after both reads) would false-positive; arming once both `untrusted_read` and `private_read` have occurred in either order catches reverse-order exfiltration (`private_read → untrusted_read → external_egress`) while keeping egress-before-reads benign.
 - **Gate-before-tool routing over post-execution alerting.** Detecting the trifecta only after `execute_tool` runs — private data has already left the boundary; placing `gate_adjudicate` ahead of `execute_tool` makes outbound execution structurally unreachable once `enforce` emits `HoldDirective`.
-- **Digest-pinned rule in directives and witness logs over bare rule names.** Logging only `"lethal-trifecta-sequence"` — rule edits make historical holds ambiguous; hashing canonical rule JSON into `rule_digest` binds every `HoldDirective` and `WitnessRecord` to the exact ordered sequence evaluated.
+- **Pinned rule digest verified before evaluation over bare rule names.** Logging only `"lethal-trifecta-sequence"` — silent rule edits would neither fail closed nor leave an unambiguous audit trail; `SequenceRule` stores `pinned_digest` at construction from canonical rule JSON, `digest_valid()` recomputes and compares before adjudication (failing closed on mismatch), and every `HoldDirective` and `WitnessRecord` carries the pinned digest.
 - **Builds on:** SHA-256 canonical JSON digests (`hashlib.sha256`), ADK `Workflow` / `@node` conditional routing (`ctx.route`), and ADK `BasePlugin.on_event_callback` (`TrifectaMetadataPlugin`).
 - **Where the standard is silent:** Per-call tool authorization and ADK workflow plugins evaluate single events without defining a cross-turn per-session sequence automaton, `observe`/`enforce` hold directives, or gate-seat quarantine semantics.
 
@@ -125,10 +125,10 @@ From this kata folder (requires Python 3.13 and `uv`):
 ```bash
 uv venv && uv pip install -e .
 
-# Reference implementation (green: 12 passed, 2 skipped)
+# Reference implementation (green: 14 passed, 2 skipped)
 uv run pytest -q
 
-# Starting point for the exercise (red: 8 failed, 3 passed, 3 skipped)
+# Starting point for the exercise (red: 12 failed, 1 passed, 3 skipped)
 KATA=broken uv run pytest -q
 
 # Interactive web UI (root app, or pass lethal_trifecta_trigger/apps for dynamic + graph)

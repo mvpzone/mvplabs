@@ -47,6 +47,8 @@ from stock_agent_identity.models import (  # noqa: E402
 )
 from stock_agent_identity.phases import select_policy  # noqa: E402
 from stock_agent_identity.pki import (  # noqa: E402
+    KataCA,
+    SvidValidationError,
     TrustStore,
     extract_cert_metadata,
     verify_svid_chain,
@@ -445,6 +447,108 @@ def test_13_local_pki_writer_enforces_permissions_and_public_only_trust_store(
     )
     assert verified.san_uri == DEFAULT_EXPECTED_SPIFFE_ID
     assert verified.subject_cn == cn
+
+
+def test_14_svid_profile_x509_extensions_and_uri_san_rules() -> None:
+    """SPIFFE X.509-SVID profile: leaf KeyUsage/EKU/single spiffe:// URI SAN, no CA EKU, multi-URI/non-SPIFFE refused."""
+    import base64
+    from datetime import timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    clock = ManualClock()
+    ca = KataCA(clock=clock)
+    svid = ca.issue_svid(cn="kata-sai-inventory-reader", spiffe_id=DEFAULT_EXPECTED_SPIFFE_ID)
+
+    # Signing (CA) certificates carry no ExtendedKeyUsage extension.
+    root_cert = x509.load_pem_x509_certificate(ca.root_cert_pem.encode("ascii"))
+    inter_cert = x509.load_pem_x509_certificate(ca.intermediate_cert_pem.encode("ascii"))
+    with pytest.raises(x509.ExtensionNotFound):
+        root_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+    with pytest.raises(x509.ExtensionNotFound):
+        inter_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+
+    # Leaf SVID profile: digitalSignature=True, keyEncipherment=False, EKU={clientAuth, serverAuth}, 1 spiffe:// URI SAN.
+    leaf_cert = x509.load_pem_x509_certificate(svid.cert_pem.encode("ascii"))
+    ku = leaf_cert.extensions.get_extension_for_class(x509.KeyUsage).value
+    assert ku.digital_signature is True
+    assert ku.key_encipherment is False
+
+    eku = set(leaf_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value)
+    assert ExtendedKeyUsageOID.CLIENT_AUTH in eku
+    assert ExtendedKeyUsageOID.SERVER_AUTH in eku
+
+    san = leaf_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    assert uris == [DEFAULT_EXPECTED_SPIFFE_ID]
+    assert uris[0].startswith("spiffe://")
+
+    def _mint_custom_leaf(uri_values: list[str]) -> str:
+        now = clock.now()
+        leaf_key = ec.generate_private_key(ec.SECP256R1())
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "custom-leaf")]))
+            .issuer_name(ca._intermediate_cert.subject)
+            .public_key(leaf_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(seconds=60))
+            .not_valid_after(now + timedelta(seconds=3600))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=False,
+                    crl_sign=False,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage(
+                    [ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH]
+                ),
+                critical=False,
+            )
+            .add_extension(
+                x509.SubjectAlternativeName(
+                    [x509.UniformResourceIdentifier(u) for u in uri_values]
+                ),
+                critical=False,
+            )
+            .sign(ca._intermediate_key, hashes.SHA256())
+        )
+        return base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode("ascii")
+
+    # A leaf with two URI SANs is refused by chain verification.
+    two_uri_leaf = _mint_custom_leaf([DEFAULT_EXPECTED_SPIFFE_ID, DEFAULT_WRONG_SPIFFE_ID])
+    with pytest.raises(SvidValidationError) as multi_exc:
+        verify_svid_chain(
+            leaf_der_b64=two_uri_leaf,
+            intermediate_der_b64s=(),
+            trust_store=ca.trust_store(),
+            now=clock.now(),
+        )
+    assert multi_exc.value.reason == "chain_verification_failed"
+
+    # A leaf with a non-spiffe:// URI SAN is also refused by chain verification.
+    non_spiffe_leaf = _mint_custom_leaf(["https://kata.invalid/agent/inventory-reader"])
+    with pytest.raises(SvidValidationError) as non_spiffe_exc:
+        verify_svid_chain(
+            leaf_der_b64=non_spiffe_leaf,
+            intermediate_der_b64s=(),
+            trust_store=ca.trust_store(),
+            now=clock.now(),
+        )
+    assert non_spiffe_exc.value.reason == "chain_verification_failed"
 
 
 # ── Broken-variant baseline proof (author self-checks; skipped unless KATA_SELFCHECK=1) ──

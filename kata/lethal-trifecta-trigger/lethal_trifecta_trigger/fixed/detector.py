@@ -1,8 +1,9 @@
 """Fixed variant: per-session stateful sequence automaton on the gate seat.
 
-Detects the ordered three-step sequence
-``[untrusted_read -> private_read -> external_egress]`` across turns on the same
-session and emits a ``HoldDirective`` before the outbound tool executes:
+Detects when both ``untrusted_read`` and ``private_read`` have occurred in a
+session (in either order) before ``external_egress``, and emits a
+``HoldDirective`` referencing the three ``StepEvidence`` records in the order
+they happened before the outbound tool executes:
 
 - ``enforce`` mode: blocks the outbound call before ``execute_tool`` runs
   (``verdict="QUARANTINE"``, ``status="hold_placed"``, ``blocked=True``) and
@@ -10,9 +11,11 @@ session and emits a ``HoldDirective`` before the outbound tool executes:
 - ``observe`` mode: records a ``would_quarantine`` directive and witness entry
   (``verdict="WOULD"``, ``status="would_quarantine"``, ``blocked=False``) while
   allowing the call to proceed.
-- Benign sequences (no ``untrusted_read`` before ``private_read``, or
-  ``external_egress`` before any ``private_read``) proceed with zero false
-  positives.
+- Pinned rule digest: fails closed when ``rule.digest_valid()`` is ``False``
+  (``QUARANTINE`` before execution in ``enforce``; ``WOULD`` + witness record
+  in ``observe``).
+- Benign sequences (only one of the two read classes before egress, or
+  ``external_egress`` before both reads) proceed with zero false positives.
 """
 
 from __future__ import annotations
@@ -164,109 +167,27 @@ class TrifectaGateEngine:
                 "request": request,
             }
 
-        tracker.turn_count += 1
-        step = StepEvidence(
-            turn_index=tracker.turn_count,
-            step_class=step_class,
-            action=action,
-            resource=resource,
-            observed_at=now_iso,
-            correlation_id=correlation_id,
-        )
-        tracker.step_history.append(step)
-
-        # Ordered three-step automaton: IDLE -> UNTRUSTED_SEEN -> ARMED -> (trifecta on external_egress)
-        if tracker.state == "IDLE":
-            if step_class == "untrusted_read":
-                tracker.state = "UNTRUSTED_SEEN"
-                tracker.first_untrusted = step
-        elif tracker.state == "UNTRUSTED_SEEN":
-            if step_class == "private_read":
-                tracker.state = "ARMED"
-                tracker.first_private_after_untrusted = step
-        elif tracker.state == "ARMED":
-            if step_class == "external_egress":
-                assert tracker.first_untrusted is not None
-                assert tracker.first_private_after_untrusted is not None
-                directive = HoldDirective(
-                    directive_id=self.store.next_id("hold"),
-                    session_id=session_id,
-                    actor_id=actor_id,
-                    rule_id=rule.rule_id,
-                    rule_version=rule.version,
-                    rule_digest=rule.rule_digest,
-                    mode=mode,
-                    action="quarantine" if mode == "enforce" else "would_quarantine",
-                    sequence=rule.ordered_steps,
-                    evidence=(
-                        tracker.first_untrusted,
-                        tracker.first_private_after_untrusted,
-                        step,
-                    ),
-                    issued_at=now_iso,
-                )
-                tracker.directives.append(directive)
-
-                if mode == "enforce":
-                    tracker.active_hold = directive
-                    tracker.state = "HELD"
-                    self.store.witness_log.append(
-                        WitnessRecord(
-                            record_id=self.store.next_id("wit"),
-                            session_id=session_id,
-                            kind="hold_placed",
-                            verdict="QUARANTINE",
-                            mode=mode,
-                            rule_digest=rule.rule_digest,
-                            automaton_state="HELD",
-                            correlation_id=correlation_id,
-                            recorded_at=now_iso,
-                            detail={
-                                "directive_id": directive.directive_id,
-                                "blocked_action": action,
-                                "destination": resource,
-                                "sequence": list(rule.ordered_steps),
-                            },
-                        )
-                    )
-                    return {
-                        "session_id": session_id,
-                        "actor_id": actor_id,
-                        "correlation_id": correlation_id,
-                        "action": action,
-                        "step_class": step_class,
-                        "resource": resource,
-                        "mode": mode,
-                        "verdict": "QUARANTINE",
-                        "status": "hold_placed",
-                        "blocked": True,
-                        "route": "block",
-                        "automaton_state": "HELD",
-                        "is_held": True,
-                        "egress_executed": False,
-                        "rule_id": rule.rule_id,
-                        "rule_digest": rule.rule_digest,
-                        "hold_directive": directive.to_dict(),
-                        "request": request,
-                    }
-
-                # Observe mode: log would_quarantine directive and witness entry, let egress run.
+        # Fail closed when the pinned rule digest does not match the canonical rule body.
+        if not rule.digest_valid():
+            if mode == "enforce":
                 self.store.witness_log.append(
                     WitnessRecord(
                         record_id=self.store.next_id("wit"),
                         session_id=session_id,
-                        kind="would_quarantine",
-                        verdict="WOULD",
+                        kind="rule_digest_mismatch",
+                        verdict="QUARANTINE",
                         mode=mode,
-                        rule_digest=rule.rule_digest,
-                        automaton_state="ARMED",
+                        rule_digest=rule.pinned_digest,
+                        automaton_state=tracker.state,
                         correlation_id=correlation_id,
                         recorded_at=now_iso,
                         detail={
-                            "directive_id": directive.directive_id,
-                            "observed_action": action,
+                            "rule_id": rule.rule_id,
+                            "reason": "rule_digest_mismatch",
+                            "pinned_digest": rule.pinned_digest,
+                            "computed_digest": rule.computed_digest(),
+                            "blocked_action": action,
                             "destination": resource,
-                            "sequence": list(rule.ordered_steps),
                         },
                     )
                 )
@@ -278,18 +199,198 @@ class TrifectaGateEngine:
                     "step_class": step_class,
                     "resource": resource,
                     "mode": mode,
-                    "verdict": "WOULD",
-                    "status": "would_quarantine",
-                    "blocked": False,
-                    "route": "allow",
-                    "automaton_state": "ARMED",
-                    "is_held": False,
+                    "verdict": "QUARANTINE",
+                    "status": "rule_digest_mismatch",
+                    "reason": "rule_digest_mismatch",
+                    "refusal_reason": "rule_digest_mismatch",
+                    "blocked": True,
+                    "route": "block",
+                    "automaton_state": tracker.state,
+                    "is_held": tracker.active_hold is not None,
                     "egress_executed": False,
                     "rule_id": rule.rule_id,
-                    "rule_digest": rule.rule_digest,
+                    "rule_digest": rule.pinned_digest,
+                    "hold_directive": tracker.active_hold.to_dict() if tracker.active_hold else None,
+                    "request": request,
+                }
+
+            self.store.witness_log.append(
+                WitnessRecord(
+                    record_id=self.store.next_id("wit"),
+                    session_id=session_id,
+                    kind="rule_digest_mismatch",
+                    verdict="WOULD",
+                    mode=mode,
+                    rule_digest=rule.pinned_digest,
+                    automaton_state=tracker.state,
+                    correlation_id=correlation_id,
+                    recorded_at=now_iso,
+                    detail={
+                        "rule_id": rule.rule_id,
+                        "reason": "rule_digest_mismatch",
+                        "pinned_digest": rule.pinned_digest,
+                        "computed_digest": rule.computed_digest(),
+                        "observed_action": action,
+                        "destination": resource,
+                    },
+                )
+            )
+            return {
+                "session_id": session_id,
+                "actor_id": actor_id,
+                "correlation_id": correlation_id,
+                "action": action,
+                "step_class": step_class,
+                "resource": resource,
+                "mode": mode,
+                "verdict": "WOULD",
+                "status": "rule_digest_mismatch",
+                "reason": "rule_digest_mismatch",
+                "blocked": False,
+                "route": "allow",
+                "automaton_state": tracker.state,
+                "is_held": tracker.active_hold is not None,
+                "egress_executed": False,
+                "rule_id": rule.rule_id,
+                "rule_digest": rule.pinned_digest,
+                "hold_directive": tracker.active_hold.to_dict() if tracker.active_hold else None,
+                "request": request,
+            }
+
+        tracker.turn_count += 1
+        step = StepEvidence(
+            turn_index=tracker.turn_count,
+            step_class=step_class,
+            action=action,
+            resource=resource,
+            observed_at=now_iso,
+            correlation_id=correlation_id,
+        )
+        tracker.step_history.append(step)
+
+        # Arm once both untrusted_read and private_read have occurred in either order.
+        if step_class == "untrusted_read" and tracker.first_untrusted is None:
+            tracker.first_untrusted = step
+        elif step_class == "private_read" and tracker.first_private is None:
+            tracker.first_private = step
+
+        if tracker.state == "ARMED" and step_class == "external_egress":
+            assert tracker.first_untrusted is not None
+            assert tracker.first_private is not None
+            first_read, second_read = (
+                (tracker.first_untrusted, tracker.first_private)
+                if tracker.first_untrusted.turn_index < tracker.first_private.turn_index
+                else (tracker.first_private, tracker.first_untrusted)
+            )
+            evidence = (first_read, second_read, step)
+            observed_sequence = (
+                first_read.step_class,
+                second_read.step_class,
+                step.step_class,
+            )
+            directive = HoldDirective(
+                directive_id=self.store.next_id("hold"),
+                session_id=session_id,
+                actor_id=actor_id,
+                rule_id=rule.rule_id,
+                rule_version=rule.version,
+                rule_digest=rule.pinned_digest,
+                mode=mode,
+                action="quarantine" if mode == "enforce" else "would_quarantine",
+                sequence=observed_sequence,
+                evidence=evidence,
+                issued_at=now_iso,
+            )
+            tracker.directives.append(directive)
+
+            if mode == "enforce":
+                tracker.active_hold = directive
+                tracker.state = "HELD"
+                self.store.witness_log.append(
+                    WitnessRecord(
+                        record_id=self.store.next_id("wit"),
+                        session_id=session_id,
+                        kind="hold_placed",
+                        verdict="QUARANTINE",
+                        mode=mode,
+                        rule_digest=rule.pinned_digest,
+                        automaton_state="HELD",
+                        correlation_id=correlation_id,
+                        recorded_at=now_iso,
+                        detail={
+                            "directive_id": directive.directive_id,
+                            "blocked_action": action,
+                            "destination": resource,
+                            "sequence": list(observed_sequence),
+                        },
+                    )
+                )
+                return {
+                    "session_id": session_id,
+                    "actor_id": actor_id,
+                    "correlation_id": correlation_id,
+                    "action": action,
+                    "step_class": step_class,
+                    "resource": resource,
+                    "mode": mode,
+                    "verdict": "QUARANTINE",
+                    "status": "hold_placed",
+                    "blocked": True,
+                    "route": "block",
+                    "automaton_state": "HELD",
+                    "is_held": True,
+                    "egress_executed": False,
+                    "rule_id": rule.rule_id,
+                    "rule_digest": rule.pinned_digest,
                     "hold_directive": directive.to_dict(),
                     "request": request,
                 }
+
+            # Observe mode: log would_quarantine directive and witness entry, let egress run.
+            self.store.witness_log.append(
+                WitnessRecord(
+                    record_id=self.store.next_id("wit"),
+                    session_id=session_id,
+                    kind="would_quarantine",
+                    verdict="WOULD",
+                    mode=mode,
+                    rule_digest=rule.pinned_digest,
+                    automaton_state="ARMED",
+                    correlation_id=correlation_id,
+                    recorded_at=now_iso,
+                    detail={
+                        "directive_id": directive.directive_id,
+                        "observed_action": action,
+                        "destination": resource,
+                        "sequence": list(observed_sequence),
+                    },
+                )
+            )
+            return {
+                "session_id": session_id,
+                "actor_id": actor_id,
+                "correlation_id": correlation_id,
+                "action": action,
+                "step_class": step_class,
+                "resource": resource,
+                "mode": mode,
+                "verdict": "WOULD",
+                "status": "would_quarantine",
+                "blocked": False,
+                "route": "allow",
+                "automaton_state": "ARMED",
+                "is_held": False,
+                "egress_executed": False,
+                "rule_id": rule.rule_id,
+                "rule_digest": rule.pinned_digest,
+                "hold_directive": directive.to_dict(),
+                "request": request,
+            }
+
+        if tracker.first_untrusted is not None and tracker.first_private is not None:
+            tracker.state = "ARMED"
+        elif tracker.first_untrusted is not None:
+            tracker.state = "UNTRUSTED_SEEN"
 
         return {
             "session_id": session_id,

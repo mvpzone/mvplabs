@@ -451,3 +451,30 @@ def test_adk_rest_api_matches_smoke_contract() -> None:
     replay = asyncio.run(_run_rest_case({"fault": "replay_mutating"}))
     assert replay["status"] == "refused"
     assert replay["refusal_reasons"] == ["replayed_jti"]
+
+
+def test_es256_signature_is_jws_raw_r_s_not_der() -> None:
+    """RFC 7518 §3.4: an ES256 JWS signature is the 64-byte R || S, not ASN.1 DER; a DER signature is refused."""
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    ring = KeyRing()
+    token = ring.sign_envelope("agent-a", {"iss": "agent-a", "sub": "alice", "aud": "agent-b"})
+    header_b64, payload_b64, sig_b64 = token.split(".")
+    raw = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
+    assert len(raw) == 64
+    assert "=" not in token
+    assert ring.verify_envelope(token)["sub"] == "alice"
+
+    # Independent check with the public key: R || S re-encoded as DER verifies over the signing input.
+    pub = ring._public["agent-a"]
+    der = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+    pub.verify(der, f"{header_b64}.{payload_b64}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
+
+    # A DER-encoded signature in the JWS slot is not a valid ES256 JWS.
+    der_b64 = base64.urlsafe_b64encode(der).rstrip(b"=").decode("ascii")
+    with pytest.raises(Exception):
+        ring.verify_envelope(f"{header_b64}.{payload_b64}.{der_b64}")
