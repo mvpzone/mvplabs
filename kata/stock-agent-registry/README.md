@@ -39,12 +39,10 @@ This is a **platform kata** paired with [`../stock-agent-gateway-egress/`](../st
 What runs where in the cloud tier. Boxes marked *this kata* are created and removed by `setup.sh` / `teardown.sh`; the gateway and its authorization wiring are yours; `kata-mcp-tools` is shared (deployed by `../kata-mcp-tools/setup.sh`).
 
 ```mermaid
-flowchart LR
+flowchart TB
     caller(["You: ADK REST client<br/>(smoke.sh or adk web)"])
 
     subgraph project["Your Google Cloud project · one region (us-central1 or europe-west1)"]
-        direction LR
-
         subgraph agentsvc["Cloud Run · kata-stock-agent-registry (this kata)"]
             agent["ADK agent<br/>--functional-type=agent<br/>own agent identity"]
             sidecar["Ambient networking sidecar"]
