@@ -67,8 +67,7 @@ The same controls on managed Google Cloud services. Offline tests run anywhere; 
 ## Proofs
 
 [`proofs/`](proofs/) — a machine-checked model of how an agent gate composes its verdicts (Lean 4, core only, plus a TLA+ model
-of the witness over time). [`FORMALIZATION.md`](proofs/FORMALIZATION.md) explains what is proved, and what is not, in plain
-English; the [`verdict-lattice-join`](kata/verdict-lattice-join/) kata mirrors it in Python.
+of the witness over time). [`FORMALIZATION.md`](proofs/FORMALIZATION.md) states what is proved, and what is not, in prose; the [`verdict-lattice-join`](kata/verdict-lattice-join/) kata mirrors it in Python.
 
 ## ADK Recipes
 

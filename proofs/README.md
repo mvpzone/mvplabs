@@ -2,7 +2,7 @@
 
 This directory contains a machine-checked Lean 4 library (core Lean only, no Mathlib) and a TLA+ model for composing trust and safety verdicts on a graded partial order rather than a single numeric score. The Lean theorems prove structural properties — floor preservation, absorbing levels, upward-only compounding, order-free and duplicate-safe aggregation, witness-only capping, and append-only revision rules — for every calibration that meets the shape constraints, and verify one concrete calibration table by `decide`. The TLA+ specification models asynchronous witness delivery, a failure detector that may suspect falsely, and late-evidence revisions under finite bounds.
 
-Read [FORMALIZATION.md](FORMALIZATION.md) for a plain-English walkthrough of the model, its guarantees, and its limits; no Lean or TLA+ background is required.
+Read [FORMALIZATION.md](FORMALIZATION.md) for the same model in prose: its rules, its guarantees, and its limits, each section followed by the theorems that check it.
 
 ## Build and verify (Lean 4)
 

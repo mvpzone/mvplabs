@@ -1,6 +1,6 @@
 # Formalization of Verdict Composition
 
-This document explains the Lean 4 proofs in [`Composition/`](Composition/) and the TLA+ specification in [`tla/`](tla/) in plain English. Every section states the rules without requiring Lean or TLA+, then lists the exact theorems or model-checker properties that verify them.
+This document explains the Lean 4 proofs in [`Composition/`](Composition/) and the TLA+ specification in [`tla/`](tla/) in prose. Each section states the rules first, then lists the exact theorems or model-checker properties that verify them.
 
 ---
 
@@ -251,7 +251,7 @@ If any of these passed, it would mean the model could not reach that scenario an
 
 ## 10. Theorem index
 
-| Theorem | File | In plain words |
+| Theorem | File | What it states |
 |---|---|---|
 | `P1_floor`, `Calib.P1` | [`Composition/Trust.lean`](Composition/Trust.lean) | Combined decision `M` is at least as strict as every individual dimension's verdict (no compensation). |
 | `P2_compounding_upward` | [`Composition/Trust.lean`](Composition/Trust.lean) | Compounding only tightens: `M` is at least the inspector floor and at least `c`. |

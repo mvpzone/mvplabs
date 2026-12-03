@@ -61,5 +61,4 @@ Agent Gateway for Cloud Run is an early-access feature; the two gateway katas sa
 
 Each kata's README names, under **Design notes and standards**, the standards its code builds on (for example SPIFFE
 X.509-SVIDs, OAuth / OIDC token exchange, MCP tool annotations, C2PA assertions, ES256 signatures) and where those standards
-are silent — the gap the primitive fills. The verdict composition itself is specified by a machine-checked model: [`../proofs/`](../proofs/), explained in plain
-English in [`FORMALIZATION.md`](../proofs/FORMALIZATION.md).
+are silent — the gap the primitive fills. The verdict composition itself is specified by a machine-checked model: [`../proofs/`](../proofs/), written out in prose in [`FORMALIZATION.md`](../proofs/FORMALIZATION.md).
