@@ -22,7 +22,7 @@ code side by side, and a walkthrough on [devnull.fyi/labs](https://devnull.fyi/l
 
 **Your coding agent (agy or Claude Code): recommended, never required by the tests**
 - **ADK skills** (`google-agents-cli`: ADK code patterns, deploy, eval), from [github.com/google/agents-cli](https://github.com/google/agents-cli):
-  installed with `npx skills add google/agents-cli`.
+  installed with `npx skills add google/agents-cli`; its README covers installation for every harness (agy, Claude Code and others).
 - **Google developer documentation**: the `google-cloud-developer` plugin (Developer Knowledge MCP server + `gcloud` guardrail
   skills) lets the agent look up current Cloud Run, Agent Gateway and Agent Registry docs instead of guessing. Install it for
   your harness (agy, Claude Code, Codex) from the plugin table in [github.com/google/skills](https://github.com/google/skills#plugins)
