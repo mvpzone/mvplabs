@@ -33,6 +33,11 @@ Workshop labs live under [`labs/`](labs/). Writing a new one? Start from the tem
 | [strict-mocks](kata/strict-mocks/) | A mock that answers anything proves only that your code asked |
 | [hermetic-suite](kata/hermetic-suite/) | A suite that degrades cleanly on `OSError` still fails hermeticity unless the harness tracks every outbound destination |
 | [decision-router](kata/decision-router/) | A model that must choose will always choose: act only above a confidence threshold, otherwise fall back |
+| [lethal-trifecta-trigger](kata/lethal-trifecta-trigger/) | Permitted tools become an exfiltration path in order: track untrusted read, private read, egress, and hold before the egress runs |
+| [delegation-hop-envelope](kata/delegation-hop-envelope/) | The user's token stops at the front door; each hop gets a fresh, request-bound, single-callee pass that only narrows |
+| [witness-receipt-and-completeness](kata/witness-receipt-and-completeness/) | Sign every receipt, chain it, and check the count against an independent counter so a missing record fails closed |
+| [decoy-hold-and-lift](kata/decoy-hold-and-lift/) | Freeze a tripped session read-only without wiping its history; only an independent reviewer with fresher evidence may lift it |
+| [credential-escrow-proxy](kata/credential-escrow-proxy/) | The agent never holds the key: a sidecar injects it only for allowed hosts, after a live revocation check |
 
 ## ADK Recipes
 
