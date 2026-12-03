@@ -9,6 +9,27 @@ code side by side, and a walkthrough on [devnull.fyi/labs](https://devnull.fyi/l
 | [hermetic-suite](hermetic-suite/) | Block outbound DNS and sockets, attribute violations to the owning test, and catch env leaks | [20 min](https://devnull.fyi/labs/make-the-suite-hermetic/) |
 | [decision-router](decision-router/) | A model that must choose will always choose: act only above a confidence threshold, otherwise fall back | [15 min](https://devnull.fyi/labs/a-router-that-always-answers-will-misroute/) |
 
+## Prerequisites (ADK and platform katas)
+
+- Python **3.13** and [`uv`](https://docs.astral.sh/uv/); each kata installs its own dependencies (`uv venv && uv pip install -e .`).
+
+**Cloud tier: the `gcloud` CLI**
+- Validated with **Google Cloud SDK 594.0.1** (components `alpha` and `beta` at 2026.11.21). Use that version or newer;
+  older SDKs are untested and may lack `agent-registry`, `iam access-policies` or `--identity-type=agent-identity`.
+- Install the preview components: `gcloud components install alpha beta` (the platform katas call
+  `gcloud alpha network-services egress-routings`, `gcloud beta run deploy` and `gcloud beta network-services agent-gateways`).
+- Signed in (`gcloud auth login`) to a project you may create resources in.
+
+**Your coding agent (agy or Claude Code): recommended, never required by the tests**
+- **ADK skills** (`google-agents-cli`: ADK code patterns, deploy, eval), from [github.com/google/agents-cli](https://github.com/google/agents-cli):
+  installed with `npx skills add google/agents-cli`.
+- **Google developer documentation**: the `google-cloud-developer` plugin (Developer Knowledge MCP server + `gcloud` guardrail
+  skills) lets the agent look up current Cloud Run, Agent Gateway and Agent Registry docs instead of guessing. Install it for
+  your harness (agy, Claude Code, Codex) from the plugin table in [github.com/google/skills](https://github.com/google/skills#plugins)
+  (plugin path `plugins/cloud/google-cloud-developer`).
+  It needs a Developer Knowledge API key, exported as `DEVELOPERKNOWLEDGE_API_KEY`
+  ([quickstart](https://developers.google.com/knowledge/quickstart)).
+
 ## ADK katas — four questions for every agent
 
 Every agent runtime has to answer four questions: what may it do right now, whose agent is it, can you prove it, and can it be taken back. Each kata below is one self-contained ADK 2.x app with a `broken/` starting point and a `fixed/` reference implementation, both workflow expressions (`dynamic` and `graph`), deterministic offline tests with no LLM or credentials, and an optional Google Cloud tier that deploys and tears down cleanly.
