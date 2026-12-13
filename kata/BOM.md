@@ -8,7 +8,7 @@ it hosts itself.
 
 | Layer | Component | Notes |
 |---|---|---|
-| Runtime | Python 3.13 · [`uv`](https://docs.astral.sh/uv/) | each kata installs its own environment (`uv venv && uv pip install -e .`) |
+| Runtime | Python 3.14 · [`uv`](https://docs.astral.sh/uv/) | each kata installs its own environment (`uv venv && uv pip install -e .`) |
 | Agent framework | `google-adk[gcp] >= 2.15.1, < 3` | workflows (dynamic + graph), `InMemoryRunner`, `adk web`, `adk api_server` |
 | Crypto | `cryptography >= 44` | ES256 signing and verification for receipts, mandates, envelopes and manifests |
 | Tests | `pytest >= 8` · `hypothesis >= 6` · `httpx >= 0.27` | offline tests; property tests; the ADK REST API in-process |

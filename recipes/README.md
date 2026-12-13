@@ -18,7 +18,7 @@ Self-contained [Google ADK](https://adk.dev) agent recipes. Each recipe is a sin
 
 ### Prerequisites
 
-- Python 3.13+
+- Python 3.14+
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - Google Cloud SDK (`gcloud`) for Vertex AI recipes
 

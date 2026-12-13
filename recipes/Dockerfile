@@ -7,7 +7,7 @@
 #   docker build -t play .
 #   docker run -p 8000:8000 -e GOOGLE_GENAI_USE_VERTEXAI=1 play
 
-ARG PYTHON_VERSION=3.13
+ARG PYTHON_VERSION=3.14
 FROM python:${PYTHON_VERSION}-slim
 WORKDIR /app
 

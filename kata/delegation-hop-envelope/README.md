@@ -128,7 +128,7 @@ Key files:
 
 ## Run it
 
-From this kata folder (requires Python 3.13 and `uv`):
+From this kata folder (requires Python 3.14 and `uv`):
 
 ```bash
 uv venv && uv pip install -e .

@@ -21,7 +21,7 @@ conftest.py               picks broken/ or fixed/ from the CODELAB environment v
 
 ## Run it
 
-Python 3.12 or later (tested on 3.13). No Docker, no network, nothing outside `127.0.0.1`.
+Python 3.12 or later (tested on 3.13 and 3.14). No Docker, no network, nothing outside `127.0.0.1`.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt

@@ -4,7 +4,7 @@ Work only inside this folder (`kata/lethal-trifecta-trigger/`).
 
 ## Prerequisites
 
-- Python 3.13 and `uv`.
+- Python 3.14 and `uv`.
 - Install once from this folder:
   ```bash
   uv venv && uv pip install -e .

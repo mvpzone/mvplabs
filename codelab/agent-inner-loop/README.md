@@ -17,7 +17,7 @@ Dockerfile           installs from uv.lock, non-root
 
 ## Run it
 
-Needs Python 3.13, [uv](https://docs.astral.sh/uv/), and for the model calls a Google Cloud project with Vertex AI
+Needs Python 3.14, [uv](https://docs.astral.sh/uv/), and for the model calls a Google Cloud project with Vertex AI
 enabled and Application Default Credentials (`gcloud auth application-default login`).
 
 ```bash
@@ -44,4 +44,4 @@ gcloud run deploy timekeeper --source . --region us-central1 \
 gcloud run services proxy timekeeper --region us-central1 --port 8080
 ```
 
-Tested 2026-10-15 with google-adk 2.12.0, fastmcp 4.1.0, Python 3.13, `gemini-3.5-flash`. Pins refreshed 2026-12-03 to google-adk 2.15.1, fastmcp 4.2.6 (offline tests pass; the live model run was not repeated).
+Tested 2026-10-15 with google-adk 2.12.0, fastmcp 4.1.0, Python 3.13, `gemini-3.5-flash`. Pins refreshed 2026-12-03 to google-adk 2.15.1, fastmcp 4.2.6 (offline tests pass; the live model run was not repeated). Moved to Python 3.14 on 2026-12-13 (offline tests pass).

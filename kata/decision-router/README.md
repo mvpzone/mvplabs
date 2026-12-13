@@ -18,7 +18,7 @@ request fall back to the normal path, and keep the confident ones routed.
 
 ## Run it
 
-Python 3.12 or later (tested on 3.13).
+Python 3.12 or later (tested on 3.13 and 3.14).
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt

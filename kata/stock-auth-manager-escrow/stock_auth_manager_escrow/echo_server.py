@@ -8,7 +8,7 @@ Represents a Google Maps Places API (New) v1 endpoint that:
   Maps API header discipline.
 - Returns a small synthetic Places API v1 result (``{"places": [...]}``).
 
-Zero extra dependencies — runs directly on Python 3.13 stdlib ``ThreadingHTTPServer``.
+Zero extra dependencies — runs directly on Python 3.14 stdlib ``ThreadingHTTPServer``.
 """
 
 from __future__ import annotations

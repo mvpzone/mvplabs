@@ -2,7 +2,7 @@
 name = "agent-inner-loop"
 version = "0.1.0"
 description = "An ADK agent with a local tool, an MCP tool, hermetic tests, and a Cloud Run deploy."
-requires-python = ">=3.13,<3.14"
+requires-python = "~=3.14.0"
 dependencies = [
     "google-adk==2.15.1",
     "fastmcp==4.2.6",

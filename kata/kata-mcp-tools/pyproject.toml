@@ -2,7 +2,7 @@
 name = "kata-mcp-tools"
 version = "1.0.0"
 description = "Shared synthetic MCP server for the platform katas (FastMCP 4, stateless streamable HTTP; optional Cloud Run tier)."
-requires-python = ">=3.13,<3.14"
+requires-python = "~=3.14.0"
 dependencies = [
     "fastmcp>=4.2.3,<5",
     "mcp>=2.3.0,<3",

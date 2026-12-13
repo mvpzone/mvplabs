@@ -10,7 +10,7 @@ For full walkthroughs, see:
 
 - GCP project with `aiplatform.googleapis.com` enabled
 - A GCS bucket for staging artifacts
-- Python 3.13+ with `google-cloud-aiplatform[adk,agent_engines]` installed
+- Python 3.14+ with `google-cloud-aiplatform[adk,agent_engines]` installed
 
 ```bash
 uv pip install "google-cloud-aiplatform[adk,agent_engines]"

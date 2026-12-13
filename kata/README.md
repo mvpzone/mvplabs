@@ -6,7 +6,7 @@ code side by side.
 | Group | What you need | Katas |
 |---|---|---|
 | [Testing basics](#testing-basics--start-here) | Python only | 3 |
-| [ADK katas](#adk-katas--four-questions-for-every-agent) | Python 3.13 + `uv`; offline, no LLM, no credentials | 6 |
+| [ADK katas](#adk-katas--four-questions-for-every-agent) | Python 3.14 + `uv`; offline, no LLM, no credentials | 6 |
 | [Platform katas](#platform-katas--the-managed-half-of-the-control) | offline tests anywhere; a Google Cloud project for `local` / `cloud` | 5 + a shared MCP server |
 
 ## Testing basics — start here
@@ -23,7 +23,7 @@ Each has a walkthrough on [devnull.fyi/labs](https://devnull.fyi/labs/).
 
 ### Python
 
-- Python **3.13** and [`uv`](https://docs.astral.sh/uv/); each kata installs its own dependencies (`uv venv && uv pip install -e .`).
+- Python **3.14** and [`uv`](https://docs.astral.sh/uv/); each kata installs its own dependencies (`uv venv && uv pip install -e .`).
 
 ### Cloud tier: the `gcloud` CLI
 
